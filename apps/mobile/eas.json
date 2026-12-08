@@ -1,0 +1,20 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_SUPABASE_URL": "https://ymzdoczfythrqthlzkag.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_utXUnzdGNT3lQy0HjJJD2A_-JuHWalj",
+        "EXPO_PUBLIC_SERVER_URL": "https://psicose-server-staging.kevin-hb-santos.workers.dev"
+      },
+      "channel": "preview"
+    }
+  }
+}

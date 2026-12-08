@@ -16,3 +16,7 @@ ios/
 
 # configuração pessoal do Claude Code
 .claude/settings.local.json
+
+# resultados locais da avaliação semântica
+packages/rules/scripts/resultados/
+supabase/.temp/

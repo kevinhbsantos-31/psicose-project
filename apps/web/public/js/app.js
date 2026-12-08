@@ -1,7 +1,9 @@
 // Portal PSICOSE — prévia visual. Sem backend: dados de demonstração no localStorage deste navegador.
 // Ordem importa (ciclo de módulos): admin.js antes de portal.js.
+import { iniciarConta } from "./conta.js";
 import { adminActions, adminForms, adminInputs, renderAdmin } from "./admin.js";
 import { MONSTER_TEXTS, MONSTER_WARNING } from "./monstros.js";
+import { panelActions, renderPanel } from "./painel.js";
 import { accountLink, footer, NAV_EXTRA, portalActions, portalForms, portalInputs, portalPage, seedExtra, soundControl, storeSections } from "./portal.js";
 
 /* ============ Marca ============ */
@@ -82,17 +84,19 @@ function seed() {
       p(10, "colecionaveis", "Fotografia rasgada", "Item colecionável de arquivo.", 3.9),
       p(11, "especiais", "Caixa de arquivos (edição de lançamento)", "Conjunto de cosméticos de lançamento.", 24.9),
       p(12, "especiais", "Trilha sonora (prévia)", "Faixas da trilha ambiente do jogo.", 12.9),
+      // D-72: preço ainda não definido pelo proprietário → oculto até o administrador preencher o preço e publicar.
+      { ...p(13, "especiais", "Passe de espectador (30 dias)", "Assista a partidas sorteadas com chat público, PVs e o Monstro revelados, com 3 min de atraso. Você não interfere na partida. Grátis para afiliados.", 0), visible: false },
     ],
     content: {
       heroTagline: "Alguém nesta sala não é quem diz ser.",
       heroIntro: "Quatro pessoas. Um chat. Um Monstro escondido entre elas. Em PSICOSE, cada palavra pode ser uma pista ou uma armadilha.",
       aboutPremise:
-        "PSICOSE é um jogo multiplayer de dedução social e terror psicológico. Quatro jogadores entram numa sala privada. Três são Inocentes. Um é o Monstro, e ninguém sabe quem.",
+        "PSICOSE é um jogo multiplayer de dedução social e terror psicológico. Quatro jogadores tocam em Jogar e o jogo os reúne numa partida. Três são Inocentes. Um é o Monstro, e ninguém sabe quem.",
       aboutObjective:
         "Os Inocentes precisam descobrir o Monstro e eliminá-lo com o revólver. O Monstro precisa infectar e dividir o grupo sem se revelar.",
       ...x.content,
       aboutMultiplayer:
-        "Partidas em salas privadas por código, com 4 jogadores. Ninguém vê nomes reais durante a partida: todos usam codinomes temporários. A conversa acontece por chat público e mensagens privadas.",
+        "Toque em Jogar e o jogo procura outros 3 jogadores automaticamente; a partida abre quando os 4 estão prontos. Ninguém vê nomes reais durante a partida: todos usam codinomes temporários. A conversa acontece por chat público e mensagens privadas.",
     },
     settings: {
       siteName: "PSICOSE",
@@ -239,8 +243,8 @@ function about() {
       </div>
       <div class="paper"><h3>COMO FUNCIONA</h3>
         <ol style="padding-left:1.2em;margin:0">
-          <li>Crie uma sala privada e compartilhe o código.</li>
-          <li>A partida começa sozinha quando as 4 vagas são ocupadas.</li>
+          <li>Toque em Jogar: o jogo procura outros 3 jogadores.</li>
+          <li>A partida começa sozinha quando os 4 estão conectados.</li>
           <li>Cada jogador recebe um codinome. Um deles é o Monstro.</li>
           <li>Converse no chat público e em mensagens privadas.</li>
           <li>O Monstro tenta infectar os outros sem ser descoberto.</li>
@@ -321,19 +325,19 @@ function dossier(slug) {
 const TIPS = [
   { id: "basicas", name: "Regras básicas", items: [
     "Cada partida tem 4 jogadores: 1 Monstro e 3 Inocentes.",
-    "As salas são privadas e entram pelo código do convite. A partida começa sozinha quando a 4ª vaga é ocupada.",
+    "Toque em Jogar no app: o jogo procura outros 3 jogadores e monta a partida sozinho. Mantenha a busca aberta; dá para cancelar.",
     "Durante a partida, todos usam codinomes e avatares temporários. Nomes reais aparecem só depois do fim.",
     "Sair durante a partida é abandono definitivo: não dá para voltar. Uma queda de conexão não conta como abandono.",
     "Jogadores eliminados podem continuar como espectadores ou sair.",
   ]},
   { id: "infeccao", name: "Como funcionam as infecções", items: [
-    "O Monstro escolhe um único alvo por tentativa, de forma secreta.",
-    "A janela de validação dura cerca de 35 segundos. A infecção é confirmada se o alvo escrever uma expressão válida nesse tempo.",
-    "Só contam as mensagens do alvo no chat público ou no privado com o Monstro. Privados com outros jogadores não contam.",
+    "O Monstro escolhe uma vítima por tentativa, em segredo (o Eco pode manter duas tentativas ao mesmo tempo).",
+    "Cada Monstro procura uma reação diferente: concordar, contestar, ficar em silêncio, pedir ajuda, acusar, concordar no privado, repetir uma palavra ou vir falar com ele no privado. O tempo também muda: de 25 s a 80 s, e alguns não têm prazo.",
+    "Cada Monstro tem o seu canal: alguns só valem no chat público, outros só no privado com ele, outros em qualquer chat. O manual do app explica cada um.",
     "O Monstro sabe na hora. A vítima só é avisada 2 minutos depois.",
     "Cada jogador só pode ser infectado uma vez por partida. Uma tentativa que falha gera uma espera de 60 segundos.",
     "O Monstro pode fingir que também foi infectado. Essa simulação não é uma infecção real.",
-    "Cada Monstro tem a sua própria condição de infecção e frase principal: veja a página Monstros.",
+    "Quem julga as mensagens é o servidor, com ajuda de uma IA. Na dúvida, não infecta: ironia, brincadeira, hipótese e citação não valem.",
   ]},
   { id: "revolver", name: "Funcionamento do revólver", items: [
     "O revólver começa com 2 balas e não pode ser recarregado. Cada tiro gasta uma bala.",
@@ -347,7 +351,7 @@ const TIPS = [
     "Mensagens têm até 500 caracteres e não podem ser apagadas.",
     "Capturas de tela podem ser usadas como evidência.",
     "No beta, a comunicação é somente por texto.",
-    "Transmissões do Jornal VHS trazem duas pistas sobre possíveis Monstros: uma verdadeira e uma falsa.",
+    "O Jornal VHS (duas pistas sobre o Monstro, uma verdadeira e uma falsa) está previsto, mas ainda não está no beta.",
   ]},
   { id: "vitoria", name: "Condições de vitória", items: [
     "Inocentes vencem quando matam o Monstro com o revólver.",
@@ -363,7 +367,7 @@ const TIPS = [
     "Observe quem pega o revólver. Todos são avisados, e o Monstro também pode segurá-lo.",
     "Desconfie de quem diz estar infectado: o Monstro pode simular a própria infecção.",
     "Lembre que a vítima só é avisada depois de 2 minutos. Sentir-se seguro agora não prova nada.",
-    "Use o Jornal VHS com cautela: uma das duas pistas é falsa.",
+    "Repare em quem tenta arrancar de você uma reação específica: concordar, discordar, pedir ajuda, acusar, calar ou falar com ele no privado.",
   ]},
 ];
 let tipTab = "basicas";
@@ -376,7 +380,10 @@ function tips() {
     <p class="kicker">Manual de sobrevivência</p><h1>Dicas</h1>
     <div class="tabs" role="tablist" aria-label="Categorias">${TIPS.map((t) => `<button role="tab" aria-selected="${t.id === tipTab}" data-action="tip" data-id="${t.id}">${esc(t.name)}</button>`).join("")}</div>
     <div id="tip-body" role="tabpanel">${tipBody(tipTab)}</div>
-    <p class="muted small" style="margin-top:18px">Resumo das regras oficiais aprovadas. Pontos ainda em definição não aparecem aqui.</p>
+    <p class="muted small" style="margin-top:18px">Resumo das regras do beta. As regras completas de cada Monstro estão no manual do app.</p>
+    <div class="card bundle" style="margin-top:18px"><div><span class="tag">Arquivo dos Monstros</span><h3 style="margin:8px 0 4px">As regras são de todos. As técnicas, não.</h3>
+      <p class="muted small" style="margin:0">Cada Monstro deixou um livro de sete capítulos com as técnicas que usava: interrogatório, persuasão, retórica e mentalismo.</p></div>
+      <a class="btn small" href="/arquivo/101" data-link>Ler o primeiro capítulo</a></div>
   </div></section>`;
 }
 
@@ -399,7 +406,7 @@ const shopBody = () => {
 function shop() {
   return `<section class="section"><div class="wrap">
     <p class="kicker">Mercado de arquivos</p><h1>Loja <span class="demo">DEMONSTRAÇÃO</span></h1>
-    <p class="notice">Loja demonstrativa: preços ilustrativos e <b>nenhuma cobrança</b>. Somente itens cosméticos, sem vantagem dentro das partidas.</p>
+    <p class="notice">Loja demonstrativa: preços ilustrativos e <b>nenhuma cobrança</b>. Nada na loja muda as regras do jogo: Monstros, livros e itens cosméticos não dão poderes dentro das partidas.</p>
     ${storeSections(`<div class="tabs" role="tablist" aria-label="Categorias de personalização">
       ${[{ id: "todas", name: "Todas" }, ...SHOP_CATEGORIES].map((cat) => `<button role="tab" aria-selected="${cat.id === shopCat}" data-action="shopcat" data-id="${cat.id}">${esc(cat.name)}</button>`).join("")}
     </div>
@@ -450,7 +457,10 @@ let clock;
 function render() {
   const path = currentPath();
   document.body.classList.toggle("no-fx", !state.settings.effects);
+  const privada = /^\/(admin|painel|afiliado)(\/|$)/.test(path);
+  document.querySelector('meta[name="robots"]')?.setAttribute("content", privada ? "noindex, nofollow" : "index, follow");
   if (path === "/admin" || path.startsWith("/admin/")) renderAdmin(app, path);
+  else if (path === "/painel" || path.startsWith("/painel/")) renderPanel(app, path);
   else renderPublic(path);
   app.querySelectorAll('a[data-link][href^="/"]').forEach((a) => a.setAttribute("href", "#" + a.getAttribute("href")));
   window.scrollTo(0, 0);
@@ -496,7 +506,7 @@ document.addEventListener("click", (e) => {
   }
   const el = e.target.closest("[data-action]");
   if (!el) return;
-  const fn = actions[el.dataset.action] ?? portalActions[el.dataset.action] ?? adminActions[el.dataset.action];
+  const fn = actions[el.dataset.action] ?? panelActions[el.dataset.action] ?? portalActions[el.dataset.action] ?? adminActions[el.dataset.action];
   if (fn) fn(el, e);
 });
 document.addEventListener("submit", (e) => {
@@ -511,4 +521,6 @@ document.addEventListener("input", (e) => {
 });
 window.addEventListener("hashchange", render);
 history.scrollRestoration = "manual";
-render();
+// A sessão salva é lida antes do primeiro desenho (evita mostrar "Entrar" para quem já está logado).
+// Dados da conta que chegam depois só redesenham as áreas da conta (não pulam a página pública para o topo).
+iniciarConta(() => /^\/(painel|conta|perfil|admin)(\/|$)/.test(currentPath()) && render()).catch(() => undefined).finally(render);

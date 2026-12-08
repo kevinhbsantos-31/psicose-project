@@ -7,10 +7,23 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { Button, color, Muted } from "./ui";
 
+// Música do menu: sorteada a cada abertura do app (nunca a mesma da vez anterior) e tocada em loop.
+const MENU_TRACKS = [
+  require("../assets/audio/menu_1.m4a"),
+  require("../assets/audio/menu_2.m4a"),
+  require("../assets/audio/menu_3.m4a"),
+  require("../assets/audio/menu_4.m4a"),
+  require("../assets/audio/menu_5.m4a"),
+  require("../assets/audio/menu_6.m4a"),
+];
+const LAST_TRACK_KEY = "psicose.musica_anterior";
+export const pickTrack = (count: number, last: number | null, rnd = Math.random) => {
+  const i = Math.floor(rnd() * (last === null ? count : count - 1));
+  return last !== null && i >= last ? i + 1 : i;
+};
+
 const AMBIENT = {
-  lobby: require("../assets/audio/amb_lobby.m4a"),
-  partida: require("../assets/audio/amb_partida.m4a"),
-  fim: require("../assets/audio/amb_fim.m4a"),
+  lobby: MENU_TRACKS[0], // D-78: a mesma música toca no menu, no treino e na partida, sem reiniciar
 };
 const SFX = {
   inicio: require("../assets/audio/sfx_inicio.m4a"),
@@ -21,7 +34,7 @@ const SFX = {
 export type Ambient = keyof typeof AMBIENT;
 export type Sfx = keyof typeof SFX;
 
-const AMBIENT_LEVEL = 0.6; // ambiente sempre abaixo dos efeitos, para não competir com a leitura
+const AMBIENT_LEVEL = 1; // volume cheio (D-68: estava baixo demais); os efeitos ainda se destacam pelo "duck"
 const DUCK = 0.35; // o ambiente abaixa para 35% quando toca um efeito e volta em ~1,3 s
 const FADE_S = 1.5; // crossfade entre fases e na emenda do loop (o AAC tem silêncio no fim do arquivo)
 const TICK_MS = 100;
@@ -37,7 +50,9 @@ let current: (Voice & { name: Ambient }) | null = null;
 let fading: Voice[] = [];
 let wanted: Ambient | null = null;
 let duck = 1;
-let foreground = AppState.currentState === "active";
+// Lido sempre na hora: no Android o estado inicial pode vir "background" e ser corrigido depois sem evento "change"
+// (o valor guardado na abertura ficava "background" para sempre e o app nunca tocava som).
+const foreground = () => AppState.currentState === "active";
 let timer: ReturnType<typeof setInterval> | null = null;
 const sfxPlayers: Partial<Record<Sfx, AudioPlayer>> = {};
 
@@ -61,7 +76,7 @@ function startAmbient(name: Ambient) {
 
 function tick() {
   safe(() => {
-    if (!current && wanted && foreground) startAmbient(wanted);
+    if (!current && wanted && foreground()) startAmbient(wanted);
     if (!current) return;
     const p = current.player;
     if (p.duration > 0 && p.currentTime >= p.duration - FADE_S) startAmbient(current.name); // emenda do loop
@@ -93,7 +108,16 @@ function stopAll() {
 export function initAudio() {
   if (timer) return;
   timer = setInterval(tick, TICK_MS);
-  setAudioModeAsync({ playsInSilentMode: false, shouldPlayInBackground: false, interruptionMode: "mixWithOthers" }).catch(() => {});
+  AMBIENT.lobby = MENU_TRACKS[pickTrack(MENU_TRACKS.length, null)];
+  AsyncStorage.getItem(LAST_TRACK_KEY)
+    .then((raw) => {
+      const last = raw === null ? NaN : Number(raw);
+      const i = pickTrack(MENU_TRACKS.length, last >= 0 && last < MENU_TRACKS.length ? last : null);
+      if (!current) AMBIENT.lobby = MENU_TRACKS[i]; // só troca se ainda não começou a tocar
+      AsyncStorage.setItem(LAST_TRACK_KEY, String(MENU_TRACKS.indexOf(AMBIENT.lobby))).catch(() => {});
+    })
+    .catch(() => {});
+  setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false, interruptionMode: "mixWithOthers" }).catch(() => {});
   AsyncStorage.getItem(KEY)
     .then((raw) => {
       const s = raw ? (JSON.parse(raw) as Partial<Settings>) : {};
@@ -104,19 +128,18 @@ export function initAudio() {
     })
     .catch(() => {});
   AppState.addEventListener("change", (state) => {
-    foreground = state === "active";
-    if (!foreground) stopAll(); // em segundo plano não toca; o tick recomeça o ambiente ao voltar
+    if (state !== "active") stopAll(); // em segundo plano não toca; o tick recomeça o ambiente ao voltar
   });
 }
 
 /** Troca a trilha ambiente com crossfade. */
 export function setAmbient(name: Ambient) {
   wanted = name;
-  if (current?.name !== name && foreground) safe(() => startAmbient(name));
+  if (current?.name !== name && foreground()) safe(() => startAmbient(name));
 }
 
 export function playSfx(name: Sfx) {
-  if (!master() || !foreground) return;
+  if (!master() || !foreground()) return;
   safe(() => {
     const p = (sfxPlayers[name] ??= createAudioPlayer(SFX[name]));
     p.volume = master();
@@ -144,13 +167,11 @@ export function useAudioSettings(): Settings {
   );
 }
 
-/** Traduz mudanças do snapshot em sons. Ao sair da sala, volta para o ambiente do lobby. */
+/** Traduz mudanças do snapshot em efeitos. A música de fundo não muda na sala (D-78): continua a do menu. */
 export function useRoomSounds(s: Snapshot | null) {
   const prev = useRef<Snapshot | null>(null);
-  useEffect(() => () => setAmbient("lobby"), []);
   useEffect(() => {
     if (!s) return;
-    setAmbient(s.phase === "lobby" ? "lobby" : s.phase === "partida" ? "partida" : "fim");
     const p = prev.current;
     prev.current = s;
     if (!p) return; // primeiro snapshot (inclusive reconexão): sem efeito

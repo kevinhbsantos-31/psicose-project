@@ -1,6 +1,12 @@
 // Painel administrativo — PRÉVIA FUNCIONAL. Sem autenticação e sem servidor: nada aqui é seguro para produção.
 // shortcut: dados só no localStorage deste navegador; trocar por API autenticada quando o backend do portal existir.
+import { CONFIG } from "./config.js";
+import { sessao } from "./conta.js";
 import { PORTAL_MODULES, portalAdminActions, portalAdminForms, portalAdminInputs } from "./portal.js";
+import { CENARIOS, animarPalco, cenarioHtml, cenarioValido, figuraHtml } from "./palco.js";
+import { ARTE_PRONTA, ROUPA_PADRAO, roupaValida } from "./roupas.js";
+import { roupaBotoes } from "./painel.js";
+import { LOOKS } from "./portal.js";
 import { db, esc, money, MONSTER_FIELDS, monsterArt, navigate, productArt, rerender, SHOP_CATEGORIES, slugify, toast } from "./app.js";
 
 const MODULES = [
@@ -11,6 +17,7 @@ const MODULES = [
   { path: "/admin/financeiro", label: "Financeiro", view: finance },
   { path: "/admin/conteudo", label: "Conteúdo", view: contentAdmin },
   ...PORTAL_MODULES,
+  { path: "/admin/estudio", label: "Estúdio de roupas", view: estudioAdmin },
   { path: "/admin/config", label: "Configurações", view: settingsAdmin },
 ];
 let current = MODULES[0];
@@ -20,6 +27,12 @@ export const nextId = (list) => list.reduce((m, x) => Math.max(m, x.id), 0) + 1;
 const catName = (id) => SHOP_CATEGORIES.find((c) => c.id === id)?.name ?? id;
 
 export function renderAdmin(root, path) {
+  // Fora do computador local, só quem tem app_metadata.role = "admin" (gravado só pelo Supabase, nunca pelo navegador).
+  // A prévia continua guardando dados só neste navegador: as ações administrativas reais vão para o servidor (pendente).
+  if (CONFIG.ambiente !== "local" && !sessao?.admin) {
+    root.innerHTML = `<section class="section"><div class="wrap"><h1>Acesso restrito</h1><p>Entre com uma conta de administrador.</p><p><a href="/conta" data-link>Entrar</a></p></div></section>`;
+    return;
+  }
   current = MODULES.find((m) => m.path === path) ?? MODULES[0];
   root.innerHTML = `<div class="admin">
     <aside class="admin-side">
@@ -146,6 +159,15 @@ function monsterForm(m = {}) {
     <div class="row" style="grid-column:1/-1;margin-top:14px"><button class="btn">Salvar</button><button type="button" class="btn ghost" data-action="close">Cancelar</button></div>
   </form>`;
 }
+/** Tipo real pela assinatura dos primeiros bytes; null se não for JPG, PNG ou WebP. */
+export function tipoImagem(b) {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
+  if (String.fromCharCode(...b.slice(0, 4)) === "RIFF" && String.fromCharCode(...b.slice(8, 12)) === "WEBP") return "image/webp";
+  return null;
+}
+/** Só aceita imagem enviada (data: JPG/PNG/WebP) ou caminho interno do site; qualquer outra coisa vira vazio. */
+export const imagemSegura = (v) => (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v ?? "") || /^img\/[\w./-]+$/.test(v ?? "") && !v.includes("..") ? v : "");
 export const imageField = () => `<div style="grid-column:1/-1"><label for="f-img">Imagem (JPG/PNG/WebP até 600 KB, salva só neste navegador)</label>
   <input id="f-img" type="file" accept="image/png,image/jpeg,image/webp" data-input="image">
   <button type="button" class="btn ghost small" data-action="clear-image" style="margin-top:6px">Remover imagem</button></div>`;
@@ -290,7 +312,28 @@ function moveProduct(el, dir) {
   refresh();
 }
 
+// Estúdio de roupas (D-73): pré-visualiza qualquer dos 8 civis (masculinos e femininos) com qualquer combinação, no palco do jogo.
+// Estado só nesta tela: não toca no perfil, na aparência cadastrada nem no inventário de ninguém.
+// shortcut: o /admin é uma prévia sem login; o estúdio fica restrito de verdade quando existir o papel de administrador no Supabase.
+const estudio = { look: "f2", cenario: "casa", roupa: { ...ROUPA_PADRAO } };
+function estudioAdmin() {
+  const grupo = (g, nome) => `<p class="small muted" style="margin:10px 0 4px">${nome}</p><div class="row">${LOOKS.filter(([id]) => id[0] === g).map(([id, label]) =>
+    `<button class="btn ghost small" data-action="est-look" data-id="${id}" aria-pressed="${id === estudio.look}">${label}</button>`).join("")}</div>`;
+  setTimeout(animarPalco);
+  return `<h1>Estúdio de roupas</h1>
+  <p class="muted">Pré-visualização para produção das skins. Nada aqui altera contas ou personagens.</p>
+  <div class="estudio-grid"><div>
+    <h2>Personagem</h2>${grupo("m", "Masculinos")}${grupo("f", "Femininos")}
+    <h2>Roupas</h2>${roupaBotoes(estudio.roupa, () => true, "est-roupa")}
+    <h2>Cenário</h2><div class="row">${CENARIOS.map(([id, label]) => `<button class="btn ghost small" data-action="est-cen" data-id="${id}" aria-pressed="${id === estudio.cenario}">${label}</button>`).join("")}</div>
+    ${ARTE_PRONTA.has(estudio.look) ? "" : `<p class="notice small" style="margin-top:14px">Arte das roupas deste personagem ainda não integrada: o palco mostra a aparência-base.</p>`}
+  </div><div class="estudio">${cenarioHtml(estudio.cenario)}<div class="pn-stage">${figuraHtml(estudio.look, estudio.roupa)}</div></div></div>`;
+}
+
 export const adminActions = {
+  "est-look": (el) => { if (LOOKS.some(([id]) => id === el.dataset.id)) { estudio.look = el.dataset.id; rerender(); } },
+  "est-cen": (el) => { estudio.cenario = cenarioValido(el.dataset.id); rerender(); },
+  "est-roupa": (el) => { const { vaga, id } = el.dataset; estudio.roupa = roupaValida({ ...estudio.roupa, [vaga]: id }, null, true); rerender(); },
   ...portalAdminActions,
   close: closeDialog,
   unavailable: () => toast("Indisponível na prévia: depende da integração de pagamentos."),
@@ -347,7 +390,7 @@ export const adminForms = {
     let slug = slugify(name) || `monstro-${id}`;
     if (list.some((m) => m.slug === slug && m.id !== id)) slug = `${slug}-${id}`;
     const data = {
-      id, slug, name, image: f.image.value, published: f.published.checked,
+      id, slug, name, image: imagemSegura(f.image.value), published: f.published.checked,
       ...Object.fromEntries(MONSTER_FIELDS.map(([k]) => [k, text(f, k)])),
     };
     const i = list.findIndex((m) => m.id === id);
@@ -363,7 +406,7 @@ export const adminForms = {
     const price = Number(f.price.value);
     if (!(price >= 0)) return toast("Informe um preço válido.");
     const id = Number(f.id.value) || nextId(list);
-    const data = { id, name: text(f, "name"), category: f.category.value, description: text(f, "description"), price, image: f.image.value, visible: f.visible.checked };
+    const data = { id, name: text(f, "name"), category: f.category.value, description: text(f, "description"), price, image: imagemSegura(f.image.value), visible: f.visible.checked };
     const i = list.findIndex((p) => p.id === id);
     if (i >= 0) list[i] = data; else list.push(data);
     if (db.save()) {
@@ -413,11 +456,16 @@ export const adminInputs = {
       el.value = "";
       return toast("Imagem acima de 600 KB. Escolha um arquivo menor.");
     }
-    const r = new FileReader();
-    r.onload = () => {
-      el.form.image.value = r.result;
-      toast("Imagem carregada. Salve para aplicar.");
-    };
-    r.readAsDataURL(file);
+    // O "accept" do campo é só sugestão: confere o conteúdo real (assinatura do arquivo), não a extensão.
+    file.slice(0, 12).arrayBuffer().then((buf) => {
+      const tipo = tipoImagem(new Uint8Array(buf));
+      if (!tipo) { el.value = ""; return toast("Arquivo não é uma imagem JPG, PNG ou WebP válida."); }
+      const r = new FileReader();
+      r.onload = () => {
+        el.form.image.value = `data:${tipo};base64,${String(r.result).split(",")[1]}`; // tipo pelo conteúdo, não pelo que o arquivo declara
+        toast("Imagem carregada. Salve para aplicar.");
+      };
+      r.readAsDataURL(file);
+    });
   },
 };

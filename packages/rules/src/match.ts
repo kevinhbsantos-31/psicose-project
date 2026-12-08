@@ -1,18 +1,36 @@
 import {
-  canSee, fail, IMPLEMENTED_MONSTERS, ok, playerOf,
-  type Attempt, type ChatMessage, type MonsterId, type Player, type Result, type RoomState,
+  canSee, cancelFormation, fail, IMPLEMENTED_MONSTERS, ok, playerOf,
+  CODENAMES_F, type Attempt, type ChatMessage, type GameEvent, type MonsterId, type Player, type Result, type RoomState,
 } from "./room";
+import type { Intent } from "./semantic";
 
 /** INFECCAO.md §1: vítima avisada 2 min depois; recarga de 60 s após falha. */
 export const NOTIFY_DELAY_MS = 120_000;
 export const COOLDOWN_MS = 60_000;
+/** Proprietário 25/11/2026 (D-78, substitui o prazo da D-71): todo infectado é devorado 5 min após a confirmação. */
+export const DEATH_AFTER_MS = 300_000;
 /** D-50: mais de 1 min fora do chat = abandono. */
 export const ABANDON_AFTER_MS = 60_000;
 /** INFECCAO.md §3.7. */
 export const ECO_TARGET = 4;
 export const ECO_SECOND_SLOT_MS = 120_000;
 
-const WINDOW_MS: Partial<Record<MonsterId, number>> = { silencioso: 80_000, anfitriao: 25_000 };
+const WINDOW_MS: Partial<Record<MonsterId, number>> = {
+  silencioso: 80_000, anfitriao: 25_000, concordante: 35_000, contestador: 35_000, socorro: 35_000, delator: 35_000, confidente: 35_000,
+};
+
+/**
+ * Monstros de mensagem (INFECCAO.md §3.1, §3.2, §3.4–3.6): intenção procurada e canal da evidência.
+ * Q-04: Concordante só no público, Confidente só no PV com o Monstro. Q-02: Socorro no público ou no PV com o Monstro.
+ */
+export const SEMANTIC_RULES: Partial<Record<MonsterId, { intent: Intent; evidence: (m: ChatMessage, monster: string) => boolean }>> = {
+  concordante: { intent: "concordar", evidence: (m) => m.to === null },
+  contestador: { intent: "contestar", evidence: (m) => m.to === null },
+  // PT-18 (regra do beta): pediu ajuda na janela, em qualquer canal e para qualquer pessoa, está infectado.
+  socorro: { intent: "pedir_ajuda", evidence: () => true },
+  delator: { intent: "acusar", evidence: (m) => m.to === null },
+  confidente: { intent: "concordar", evidence: (m, monster) => m.to === monster },
+};
 const MAX_ACTIVE: Partial<Record<MonsterId, number>> = { eco: 2 };
 
 const monsterOf = (s: RoomState) => s.players.find((p) => p.role === "monstro")!;
@@ -50,8 +68,14 @@ export function checkVictory(s: RoomState): RoomState {
   return s;
 }
 
-function eliminate(s: RoomState, codename: string, abandoned: boolean): RoomState {
-  let next = patchPlayer(s, codename, abandoned ? { alive: false, abandoned: true } : { alive: false });
+/** Prazo de morte do infectado (D-78: 5 min para todos). `s` fica na assinatura para os chamadores atuais. */
+export function deathAt(_s: RoomState, p: Player): number | null {
+  return p.infectedAt === null ? null : p.infectedAt + DEATH_AFTER_MS;
+}
+
+function eliminate(s: RoomState, codename: string, cause: NonNullable<Player["cause"]>, shooter?: string): RoomState {
+  const patch: Partial<Player> = cause === "abandono" ? { alive: false, abandoned: true, cause } : { alive: false, cause, ...(shooter ? { shooter } : {}) };
+  let next = patchPlayer(s, codename, patch);
   next = annul(next, (a) => a.target === codename);
   // Quem sai do jogo não leva a arma: ela fica no chão.
   if (next.gun.holder === codename) next = { ...next, gun: { ...next.gun, holder: null, armed: false } };
@@ -61,11 +85,12 @@ function eliminate(s: RoomState, codename: string, abandoned: boolean): RoomStat
 /** D-29: no lobby libera a vaga; na partida é abandono definitivo (D-50: conta como morte). */
 export function leave(state: RoomState, userId: string): RoomState {
   if (state.phase === "lobby") {
+    if (state.formingUntil && state.seats.includes(userId)) return cancelFormation(state); // matchmaking: cancela para todos
     return state.seats.includes(userId) ? { ...state, seats: state.seats.filter((id) => id !== userId) } : state;
   }
   const me = playerOf(state, userId);
   if (state.phase !== "partida" || !me || me.abandoned) return state;
-  return eliminate(state, me.codename, true);
+  return eliminate(state, me.codename, "abandono");
 }
 
 /** Desconexão durante a partida. Q-01: a vítima do Silencioso precisa estar conectada → anula sem recarga. */
@@ -97,25 +122,30 @@ function failAttempt(s: RoomState, id: number, now: number): RoomState {
 
 /** Prazos vencidos: fim de janelas e abandono por ausência. Idempotente (pode rodar várias vezes). */
 export function tick(s: RoomState, now: number): RoomState {
+  if (s.phase === "lobby" && s.formingUntil && s.formingUntil <= now) return cancelFormation(s);
   let next = s;
   for (const a of s.attempts) {
     if (next.phase !== "partida") return next;
     if (a.status !== "ativa" || a.endsAt === null || a.endsAt > now) continue;
+    if (a.pending > 0 && a.holdUntil > now) continue; // uma mensagem enviada dentro da janela ainda está sendo analisada
     next = a.rule === "silencioso" ? succeed(next, a.id, a.endsAt) : failAttempt(next, a.id, a.endsAt);
   }
   for (const p of s.players) {
     if (next.phase !== "partida") return next;
-    if (p.alive && p.awaySince !== null && now - p.awaySince >= ABANDON_AFTER_MS) next = eliminate(next, p.codename, true);
+    if (p.alive && p.awaySince !== null && now - p.awaySince >= ABANDON_AFTER_MS) next = eliminate(next, p.codename, "abandono");
+    else if (p.alive && (deathAt(next, p) ?? Infinity) <= now) next = eliminate(next, p.codename, "infeccao"); // D-75: o infectado é DEVORADO no prazo
   }
   return next;
 }
 
 /** Próximo instante em que o servidor precisa acordar (alarm). */
 export function nextWake(s: RoomState, now: number): number | null {
+  if (s.phase === "lobby" && s.formingUntil) return s.formingUntil;
   if (s.phase !== "partida") return null;
   const times = [
-    ...s.attempts.filter((a) => a.status === "ativa" && a.endsAt !== null).map((a) => a.endsAt!),
+    ...s.attempts.filter((a) => a.status === "ativa" && a.endsAt !== null).map((a) => Math.max(a.endsAt!, a.pending > 0 ? a.holdUntil : 0)),
     ...s.players.filter((p) => p.alive && p.awaySince !== null).map((p) => p.awaySince! + ABANDON_AFTER_MS),
+    ...s.players.filter((p) => p.alive).map((p) => deathAt(s, p) ?? 0),
     ...s.players.map((p) => p.notifyAt ?? 0),
     s.fakeNotifyAt ?? 0,
   ].filter((t) => t > now);
@@ -159,6 +189,31 @@ export function afterMessage(s: RoomState, msg: ChatMessage, now: number): RoomS
   return next;
 }
 
+/** Mensagens da vítima que precisam da revisão semântica: tentativa ativa, dentro da janela, no canal certo. */
+export function semanticCandidates(s: RoomState, msg: ChatMessage): { attempt: Attempt; intent: Intent }[] {
+  if (s.phase !== "partida" || msg.system) return [];
+  const monster = monsterOf(s).codename;
+  return s.attempts.flatMap((a) => {
+    const rule = SEMANTIC_RULES[a.rule];
+    const inWindow = msg.at >= a.openedAt && (a.endsAt === null || msg.at <= a.endsAt);
+    return rule && a.status === "ativa" && msg.from === a.target && inWindow && rule.evidence(msg, monster) ? [{ attempt: a, intent: rule.intent }] : [];
+  });
+}
+
+/** Segura o fim da janela enquanto as classificações não voltam (no máximo até `until`). */
+export function holdForClassification(s: RoomState, ids: readonly number[], until: number): RoomState {
+  return { ...s, attempts: s.attempts.map((a) => (ids.includes(a.id) && a.status === "ativa" ? { ...a, pending: a.pending + 1, holdUntil: Math.max(a.holdUntil, until) } : a)) };
+}
+
+/** Resultado da revisão semântica de uma mensagem. Confirmado → infecção; senão a janela continua (ou acaba no tick). */
+export function resolveClassification(s: RoomState, id: number, confirmed: boolean, now: number): RoomState {
+  const a = active(s, id);
+  if (!a) return s;
+  const pending = Math.max(0, a.pending - 1);
+  const next = patchAttempt(s, id, { pending, holdUntil: pending ? a.holdUntil : 0 });
+  return confirmed ? succeed(next, id, now) : next;
+}
+
 /** D-52: o Monstro escolhe qual Monstro usar, uma vez. */
 export function chooseMonster(s: RoomState, userId: string, id: unknown): Result<RoomState> {
   const me = playerOf(s, userId);
@@ -200,13 +255,18 @@ export function infect(s: RoomState, userId: string, req: InfectRequest, message
     if (first && (now < first.openedAt + ECO_SECOND_SLOT_MS || first.word === w[0])) return fail("limite_de_tentativas");
     baitSeq = bait.seq;
     word = w[0]!;
+  } else if (SEMANTIC_RULES[rule]) {
+    // Isca própria, no público ou no PV com a vítima; Concordante e Contestador só no público (PT-17).
+    const publicOnly = rule === "concordante" || rule === "contestador";
+    if (!bait || bait.from !== me.codename || (bait.to !== null && (publicOnly || bait.to !== v.codename))) return fail("isca_invalida");
+    baitSeq = bait.seq;
   } else if (rule !== "anfitriao") {
     return fail("monstro_indisponivel");
   }
   const win = WINDOW_MS[rule];
   const attempt: Attempt = {
     id: s.nextAttemptId, rule, target: v.codename, baitSeq, word, openedAt: now,
-    endsAt: win ? now + win : null, status: "ativa", count: 0,
+    endsAt: win ? now + win : null, status: "ativa", count: 0, pending: 0, holdUntil: 0,
   };
   return ok({ ...s, nextAttemptId: s.nextAttemptId + 1, attempts: [...s.attempts, attempt] });
 }
@@ -255,8 +315,45 @@ export function gunAction(
       if (!mine || !g.armed || g.bullets <= 0 || !v || v === me || !v.alive) return fail("acao_invalida");
       if (me.role === "monstro") return fail("disparo_negado");
       let next = publicAction({ ...s, gun: { ...g, bullets: g.bullets - 1, armed: false } }, me.codename, now);
-      next = eliminate(next, v.codename, false);
+      next = eliminate(next, v.codename, "tiro", me.codename);
       return ok({ state: next, notice: `${me.codename} atirou em ${v.codename}` });
     }
   }
+}
+
+/** D-75: texto que acompanha a fotografia de cada evento. */
+const fem = (codename: string) => (CODENAMES_F as readonly string[]).includes(codename);
+export const EVENT_TEXT: Record<GameEvent["kind"], (alvo: string) => string> = {
+  infectado: (a) => `${a} foi ${fem(a) ? "infectada" : "infectado"}.`,
+  baleado: () => "O monstro convenceu vocês a matarem um pobre inocente.",
+  devorado: (a) => `${a} foi ${fem(a) ? "devorada" : "devorado"}.`,
+  monstro_morto: (a) => `O Monstro foi abatido. ${a} era o Monstro.`,
+  vitoria_monstro: (a) => `O Monstro venceu. ${a} era o Monstro.`,
+};
+
+/**
+ * D-75: eventos ainda não publicados, derivados do estado. Idempotente: cada um sai uma única vez (`announced`).
+ * Infecção: quando fica pública (notifyAt, 2 min). Fim: tiro no Monstro ou vitória do Monstro (abandono não tem foto).
+ */
+export function pendingEvents(s: RoomState, now: number): { state: RoomState; events: GameEvent[] } {
+  if (s.phase === "lobby" || s.cancelled) return { state: s, events: [] };
+  const done = new Set(s.announced ?? []);
+  const out: [string, GameEvent][] = [];
+  const add = (key: string, e: GameEvent) => { if (!done.has(key)) out.push([key, e]); };
+  for (const p of s.players) {
+    if (p.notifyAt !== null && now >= p.notifyAt && p.alive) add(`infectado:${p.codename}`, { kind: "infectado", alvo: p.codename });
+    if (p.cause === "tiro" && p.role === "inocente") add(`baleado:${p.codename}`, { kind: "baleado", alvo: p.codename, atirador: p.shooter });
+    if (p.cause === "infeccao") add(`devorado:${p.codename}`, { kind: "devorado", alvo: p.codename });
+  }
+  const r = s.result;
+  const monster = s.players.find((p) => p.role === "monstro");
+  if (r && monster && r.reason === "monstro_morto") {
+    add("fim", { kind: "monstro_morto", alvo: monster.codename, atirador: monster.shooter, tipo: r.monster.type,
+      outros: s.players.filter((p) => p.role === "inocente" && p.alive).map((p) => p.codename) });
+  } else if (r && monster && r.winner === "monstro") {
+    add("fim", { kind: "vitoria_monstro", alvo: monster.codename, tipo: r.monster.type,
+      outros: s.players.filter((p) => p.role === "inocente" && !p.alive).map((p) => p.codename) });
+  }
+  if (!out.length) return { state: s, events: [] };
+  return { state: { ...s, announced: [...done, ...out.map(([k]) => k)] }, events: out.map(([, e]) => e) };
 }

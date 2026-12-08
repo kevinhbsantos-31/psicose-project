@@ -2,7 +2,7 @@
 // (packages/rules). Não toca no Supabase nem no servidor. Só serve para ver a interface no Expo Go.
 import {
   afterMessage, cancelInfect, chooseMonster, createRoom, gunAction, infect, join, leave, postPrivate, postPublic, selfInfect,
-  startMatch, systemMessage, tick, viewFor,
+  EVENT_TEXT, pendingEvents, setVisual, startMatch, systemMessage, tick, viewFor, type Look,
   type ChatMessage, type ClientMessage, type RoomState, type ServerError, type Snapshot,
 } from "@psicose/rules";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -25,6 +25,14 @@ export function usePreviewRoom(code: string) {
   const [error, setError] = useState<string | null>(null);
 
   const render = useCallback(() => {
+    // D-75: fotografias dos acontecimentos, como o servidor faz ao gravar o estado.
+    const ev = pendingEvents(state.current, Date.now());
+    state.current = ev.state;
+    for (const e of ev.events) {
+      const posted = systemMessage(state.current, EVENT_TEXT[e.kind](e.alvo), Date.now(), e);
+      state.current = posted.state;
+      messages.current.push(posted.message);
+    }
     setSnapshot(viewFor(state.current, ME, messages.current, new Set([ME, ...BOTS])));
   }, []);
 
@@ -49,6 +57,9 @@ export function usePreviewRoom(code: string) {
           if (!r.ok) return;
           state.current = r.value.state;
           if (state.current.seats.length === 4) {
+            // Só na prévia: aparências fixas para ver as fotos. No servidor elas vêm do inventário (perfil_visual).
+            const looks: Look[] = ["m1", "f2", "m3", "f4"];
+            [ME, ...BOTS].forEach((u, j) => (state.current = setVisual(state.current, u, { look: looks[j]!, skin: null })));
             const s = startMatch(state.current, fakeRng, Date.now());
             if (s.ok) state.current = s.value;
           }
@@ -111,5 +122,5 @@ export function usePreviewRoom(code: string) {
   }, [render]);
 
   const status: Status = "conectado";
-  return { snapshot, status, ended, error, send, clearError: useCallback(() => setError(null), []) };
+  return { snapshot, status, ended, error, send, clearError: useCallback(() => setError(null), []), contested: [] as number[] };
 }

@@ -105,7 +105,7 @@ describe("início da partida", () => {
 describe("chat", () => {
   it("não existe antes da partida", () => {
     expect(postPublic(lobbyFull(), U[0], "oi", 3)).toEqual({ ok: false, error: "fora_da_partida" });
-    expect(postPrivate(lobbyFull(), U[0], "Âmbar", "oi", 3)).toEqual({ ok: false, error: "fora_da_partida" });
+    expect(postPrivate(lobbyFull(), U[0], "Victor", "oi", 3)).toEqual({ ok: false, error: "fora_da_partida" });
   });
 
   it("valida o texto e numera as mensagens", () => {

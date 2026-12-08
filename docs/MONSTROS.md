@@ -403,7 +403,7 @@ Não há dois Monstros com a mesma estratégia social. A sobreposição restante
 
 ## Arquivo dos Monstros (D-38)
 
-Um documento narrativo por Monstro (diário, carta, relatório, manuscrito, transcrição, registro, página arrancada ou arquivo confidencial), coerente com as fichas acima. Texto-fonte: `apps/web/public/js/arquivo.js`. Nº 4 usa a referência editorial D-14 ("Ajuda Aqui", Elias V., 1954).
+Um livro de 7 capítulos por Monstro (D-69), em formatos variados (diário, carta, relatório, manuscrito, transcrição, registro, página arrancada ou arquivo confidencial). Cada capítulo ensina uma técnica real aplicada às regras **implementadas** (para os 8 do beta, conferidas com `apps/mobile/src/manual-content.ts`; para Reflexo e Observador, com `INFECCAO.md`). Textos: `apps/web/public/js/livros-1.js` e `livros-2.js`; montagem e preços: `arquivo.js`. O livro do Socorro continua a referência editorial D-14 ("Ajuda Aqui", Elias V., 1954). **Mudou a regra de um Monstro → revisar os capítulos dele.**
 
 ## Pendências (decisão do proprietário)
 

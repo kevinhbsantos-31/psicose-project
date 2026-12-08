@@ -20,4 +20,6 @@ export const config = {
   serverUrl: env.EXPO_PUBLIC_SERVER_URL.replace(/\/$/, ""),
   serverHost: server?.host ?? "",
   serverSecure: server?.protocol === "https:",
+  /** Site com a loja (D-61: compras só no site). Opcional enquanto não houver domínio (D-46). */
+  siteUrl: (process.env.EXPO_PUBLIC_SITE_URL ?? "").replace(/\/$/, ""),
 };

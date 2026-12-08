@@ -1,6 +1,6 @@
 # Sistema de Infecção dos 10 Monstros — especificação consolidada
 
-**Status:** especificações individuais **aprovadas pelo proprietário** (D-43, D-44). **Implementação não autorizada ainda.**
+**Status:** especificações individuais **aprovadas pelo proprietário** (D-43, D-44). **Implementação autorizada (D-46, Fase A; D-59).** Implementados: Silencioso, Eco, Anfitrião e os 5 de mensagem (Concordante, Contestador, Socorro, Delator, Confidente) com Gemma 4 (D-64). Faltam Reflexo e Observador.
 Dono: Agente 1 (regras) e Agente 3 (motor). Substitui as condições de infecção e o "Motor de detecção comum" da
 *Proposta de design v1* em `MONSTROS.md` (lá ficam a narrativa e a origem dos Monstros).
 
@@ -12,7 +12,8 @@ Legenda: **[A]** aprovado pelo proprietário · **[R]** recomendação técnica 
 
 - O Monstro escolhe um alvo e aciona **INFECTAR**. O servidor abre a observação no seu relógio (o relógio do aparelho não vale).
 - Só contam ações e mensagens **do alvo**, feitas **depois** da abertura. Mensagens de terceiros ou do Monstro nunca contam.
-- Sucesso: o Monstro é avisado **na hora**; a vítima, **2 min** depois. Cada jogador só é infectado **uma vez**.
+- Sucesso: o Monstro é avisado **na hora**; a vítima, **2 min** depois, e então o status fica público para todos. Cada jogador só é infectado **uma vez**.
+- Morte do infectado (D-78): **todo infectado é devorado 5 min** após a confirmação, no relógio do servidor.
 - Tentativa fracassada: **cooldown de 60 s**.
 - A simulação de auto-infecção do Monstro não é infecção real (GDD §5).
 - **Liberdade estratégica:** o motor avalia **só a condição** do Monstro. Ele nunca exige roteiro, frase ou estratégia
@@ -95,6 +96,8 @@ A isca fica presa à tentativa e ao alvo. O limiar inicial de **75%** vale sempr
   a investigar?"; no PV, "vou precisar da sua ajuda" → infecção.
 - **Inválido:** só mencionar "ajuda", pedido hipotético, ironia, pergunta sem pedido, pedido sem relação com a isca, PV
   com terceiros, ou pedido no público dirigido só a outro jogador [Q-02].
+- **Beta (D-65):** vale qualquer pedido real de ajuda da vítima na janela, em qualquer canal e para qualquer pessoa; não
+  precisa ser ligado à isca nem dirigido ao Monstro. Isca no público ou no PV com a vítima.
 
 ### 3.5 O Delator — expressão
 - **Válido:** acusação **pública** contra **qualquer** outro jogador, citado ou não na isca. Os dois exemplos oficiais
@@ -187,6 +190,84 @@ alvo dentro de uma janela aberta (ou mensagens selecionadas pelo Observador), o 
 Candidatos para B: Workers AI (mesma conta Cloudflare do PSICOSE) ou um modelo pequeno via API. Escolha, custo e
 privacidade das mensagens (LGPD) são decisão do proprietário. Toda decisão do motor é **registrada para auditoria**
 (entrada, pontuação, motivo).
+
+### 5.1 Implementação local (D-63)
+
+- `packages/rules/src/semantic.ts`: interface `Classifier.classify({bait, message, intent}) → {intent, score, flags, source, reason, model?, usage?}`;
+  `confirms()` exige intenção **e** pontuação ≥ 75% **e** nenhuma flag de bloqueio.
+- **Camada local** (`localVetoes`): veta mensagem vazia, repetição/citação da isca, relato de terceiros, hipótese,
+  ironia/brincadeira e negação explícita (só no "concordar"). Veto não chama a IA.
+- **IA** (`workersAIClassifier`, binding `env.AI` injetado): prompt em pt-BR, `temperature: 0`, resposta JSON; qualquer
+  resposta fora do formato vira `ambiguo` (não confirma). Timeout de 3 s → **fallback local** conservador (léxico forte,
+  shortcut documentado), marcado com `erro_ia`.
+- **BGE-M3** (`embeddingSimilarity`): só para avaliação; não decide infecção.
+- Testes: `packages/rules/test/semantic.test.ts` (33), incluindo "fallback com zero falso positivo no banco de casos".
+- Comparação de modelos: `packages/rules/scripts/avaliar-semantico.ts`. `--provedor cloudflare` exige `--confirmo-custo`
+  (**não executado**, PT-15). `--provedor ollama` usa o **Qwen local** (`qwen3.5:4b`, só `127.0.0.1:11434`, sem custo)
+  pelo **mesmo** classificador e prompt de produção: ferramenta só de desenvolvimento, para validar prompt, vetos e casos.
+  **Não substitui o Workers AI** e não serve para escolher o modelo de produção. Resultados por caso em
+  `packages/rules/scripts/resultados/` (fora do git).
+- **1ª medição (15/11/2026, banco rascunho, 38 casos):** regras locais 29/38, **0 FP**, 9 FN · Qwen 3.5 4B 31/38, **3 FP**
+  (T06, T08: concordância parcial ou com informação lida como contestação; S09: pergunta lida como pedido), 4 FN,
+  ≈ 3,5 s por chamada, ≈ 237 tokens de entrada e 36 de saída por chamada. Vetos locais errados em T02 ("se a gente…"
+  como hipótese) e T03 ("ele falou" como relato).
+- **Ajustes aprovados e aplicados (15/11/2026):** (1) hipótese só com marcadores explícitos; relato com verbo de fala só
+  seguido de "que" (acusou/pediu continuam). (2) O modelo escolhe uma relação (`concorda|contesta|parcial|neutra|
+  pede_ajuda|acusa|ambigua`); só o rótulo da intenção procurada confirma; `ambigua` bloqueia. Limiar mantido.
+- **2ª medição (Qwen 3.5 4B):** 35/38, **3 FP**, **0 FN**; ≈ 3,8 s e ≈ 328/33 tokens por chamada. T02, T03 e S09
+  corrigidos; nenhum erro novo em negação, ironia, citação, relato, hipótese ou ambiguidade. **Restam** T06 e T08
+  (lidos como contestação) e **surgiu** D08 ("você está suspeito hein" lido como acusação, contra Q-03).
+- **Ajuste aprovado e aplicado:** regra do Q-03 no prompt ("suspeito ou estranho, sem atribuir culpa, é `neutra`").
+- **3ª medição (Qwen 3.5 4B):** 35/38, **3 FP**, **0 FN**; ≈ 4,0 s e ≈ 358/33 tokens por chamada. **D08 não foi
+  corrigido** (o Qwen ignora a regra e responde `acusa`). Nenhum falso positivo novo; categorias de negação, ironia,
+  citação, relato, hipótese e ambiguidade seguem 100%.
+- **Casos decisivos para a PT-15** (`decisivo: true` no banco; o script mostra o placar): **T06** e **T08**, por decisão
+  do proprietário sem forçar o prompt para o Qwen 4B, e **D08** (opção A aprovada; a regra do Q-03 fica no prompt).
+  O modelo de produção precisa acertá-los. **Não** usar veto local por palavras ("suspeito", "estranho", "esquisito"):
+  bloquearia acusações legítimas e contraria a D-43 (decisão do proprietário).
+- Resultado do Qwen **não aprova** a análise para produção: falta validar o modelo escolhido na Cloudflare (PT-15).
+- **PT-15, plano confirmado (15/11/2026):** Workers Free; Workers AI só na franquia de 10.000 neurons/dia.
+  **Achado no catálogo:** `@cf/meta/llama-3.2-3b-instruct` (referência da D-63), 1B e 3.1-8B têm **descontinuação
+  planejada em 20/11/2026**; o 3B fica só como comparação. Alternativas sem descontinuação no script:
+  `llama-3.2-11b-vision-instruct`, `gemma-4-26b-a4b-it` (raciocínio desligado), `llama-4-scout-17b-16e-instruct`,
+  `mistral-small-3.1-24b-instruct`. O script recusa modelo sem preço conhecido e pior caso acima do teto (3.000 neurons).
+- **Teste controlado na Cloudflare (16/11/2026 00:31 UTC, 1 execução, T06/T08/D08, sem BGE-M3):** consumo calculado
+  pelos tokens devolvidos pela API = **≈ 96 neurons** (acumulado nos testes: 96 de 3.000). Decisivos acertados:
+  Gemma 4 26B **3/3** (13,5 neurons, ≈ 0,75 s) · Mistral Small 3.1 24B **3/3** (40,3 neurons, ≈ 1,4 s) · Llama 3.2 3B 1/3
+  (FP em T06 e D08; 10,2 neurons) · Llama 4 Scout 1/3 (FP em T06 e D08; 32,4 neurons, ≈ 3,4 s) · Llama 3.2 11B **não
+  avaliado**: erro 403, exige aceitar a licença Llama 3.2 enviando o prompt `agree` (decisão do proprietário) ·
+  comparação: Qwen 3.5 4B 0/3, regras locais 3/3 (só porque nunca confirmam esses casos).
+- **Rodada completa na Cloudflare (16/11/2026 00:38 UTC, 1 execução, 38 casos + BGE-M3; Llama 3.2 11B excluído
+  pelo proprietário, licença não aceita):** ≈ 934 neurons nesta rodada; **acumulado 1.030 de 3.000**. "Fidelidade" =
+  leitura certa nas chamadas à IA (ambígua não conta como acerto, salvo no caso "ambíguo"); "decisão" = permitir/bloquear.
+
+  | Modelo | Decisão | FP | FN | Fidelidade | Ambíguos (indevidos) | Decisivos | Latência | Neurons |
+  |---|---|---|---|---|---|---|---|---|
+  | Regras locais | 29/38 | 0 | 9 | — | — | 3/3 | — | 0 |
+  | Llama 3.2 3B (referência, sai em 20/11) | 29/38 | 3 | 6 | 23/29 | 0 | 1/3 | 0,5 s | 93,7 |
+  | **Gemma 4 26B** | **37/38** | **0** | 1 | **26/29** | 1 (1) | **3/3** | 1,3 s | 129,3 |
+  | Llama 4 Scout 17B | 33/38 | 4 | 1 | 23/29 | 2 (1) | 1/3 | 1,5 s | 316,5 |
+  | Mistral Small 3.1 24B | 37/38 | 0 | 1 | 25/29 | 5 (4) | 3/3 | 1,2 s | 393,7 |
+  | Qwen 3.5 4B (local, 3ª medição) | 35/38 | 3 | 0 | 26/29 | 1 (0) | 0/3 | 4,0 s | — |
+
+  **BGE-M3:** similaridade isca × mensagem não separa válidos de inválidos (média 0,59 × 0,53; acima de 0,75: 1/16
+  válidos e 1/22 inválidos). O limiar de 75% **não** deve ser aplicado à similaridade de embeddings; continua sendo a
+  certeza do classificador junto com a intenção (D-43). Escolha do modelo definitivo: **aguarda o proprietário**.
+- **Ainda não feito:** binding `AI` no `wrangler.jsonc` e a chamada no `apps/server` (dependem de PT-15 e PT-16).
+
+**Custos estimados** (tabela de preços do Workers AI a conferir na data de uso: 10.000 neurons/dia grátis em
+Free e Paid; acima disso, só no Paid, US$ 0,011 por 1.000 neurons):
+
+| Item | Estimativa |
+|---|---|
+| Tokens por chamada (prompt + isca + mensagem / resposta) | ≈ 450 entrada / ≈ 40 saída |
+| Neurons por chamada, Llama 3.2 3B (4.625 e 30.475 por M de tokens) | ≈ 3,3 |
+| Chamadas grátis por dia | ≈ 3.000 (≈ 300 partidas, supondo ≈ 10 mensagens candidatas por partida) |
+| Acima da franquia (Paid) | ≈ US$ 0,04 por 1.000 chamadas |
+| Uma execução do script de avaliação (38 casos × 3 modelos + BGE-M3) | ≈ 600 neurons, dentro da franquia diária |
+
+**Consumo real medido:** ainda nenhum. Os testes automatizados usam binding falso (0 chamadas). O script imprime tokens,
+neurons e custo reais por modelo quando for autorizado.
 
 ## 6. Questões em aberto
 

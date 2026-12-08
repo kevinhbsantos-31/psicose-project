@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  ABANDON_AFTER_MS, afterMessage, cancelInfect, chooseMonster, COOLDOWN_MS, createRoom, gunAction, infect, join, markAway,
-  markBack, nextWake, NOTIFY_DELAY_MS, postPrivate, postPublic, secureRandomInt, selfInfect, startMatch, tick, viewFor,
+  ABANDON_AFTER_MS, afterMessage, cancelInfect, checkVictory, chooseMonster, COOLDOWN_MS, createRoom, gunAction, infect, join, markAway,
+  DEATH_AFTER_MS, markBack, nextWake, NOTIFY_DELAY_MS, postPrivate, postPublic, secureRandomInt, selfInfect, startMatch, tick, viewFor,
   type ChatMessage, type MonsterId, type Result, type RoomState,
 } from "../src/index";
 
@@ -80,6 +80,38 @@ describe("abandono (D-50)", () => {
   it("Monstro fora por mais de 1 min → Inocentes vencem", () => {
     const { s, M } = setup();
     expect(tick(markAway(s, M.userId, 0), ABANDON_AFTER_MS).result).toMatchObject({ winner: "inocentes", reason: "monstro_abandonou" });
+  });
+});
+
+describe("infecção pública e morte no prazo (PGD-16)", () => {
+  const infectAt = (s: RoomState, codename: string, at: number): RoomState =>
+    ({ ...s, players: s.players.map((p) => (p.codename === codename ? { ...p, infectedAt: at, notifyAt: at + NOTIFY_DELAY_MS } : p)) });
+
+  it("status fica público para todos só após o aviso de 2 min; todo infectado morre 5 min após a confirmação (D-78)", () => {
+    let { s, M, A, B, C, msgs } = setup();
+    s = infectAt(infectAt(s, A.codename, 1_000), B.codename, 2_000);
+    const pub = (at: number) => viewFor(s, C.userId, msgs, new Set(), at).players.find((p) => p.codename === A.codename)!.infected;
+    expect(pub(1_000 + NOTIFY_DELAY_MS - 1)).toBe(false);
+    expect(pub(1_000 + NOTIFY_DELAY_MS)).toBe(true);
+    expect(viewFor(s, M.userId, msgs, new Set(), 3_000).players.every((p) => !p.infected)).toBe(true); // nem o Monstro vê antes
+    expect(nextWake(s, 3_000)).toBeLessThanOrEqual(1_000 + DEATH_AFTER_MS);
+    s = tick(s, 1_000 + DEATH_AFTER_MS - 1);
+    expect(s.players.find((p) => p.codename === A.codename)!.alive).toBe(true);
+    s = tick(s, 1_000 + DEATH_AFTER_MS);
+    expect(s.players.find((p) => p.codename === A.codename)!.alive).toBe(false);
+    expect(s.players.find((p) => p.codename === B.codename)!.alive).toBe(true); // infectado 1 s depois: ainda tem 1 s
+    expect(s.phase).toBe("partida");
+    s = tick(s, 2_000 + DEATH_AFTER_MS);
+    expect(s.players.find((p) => p.codename === B.codename)!.alive).toBe(false);
+    expect(s.result).toMatchObject({ winner: "monstro", reason: "ultimo_inocente" }); // regra existente, sem mudança
+  });
+
+  it("infectado morto continua contando: um morto + os outros dois infectados → vitória do Monstro por infecção", () => {
+    let { s, A, B, C } = setup();
+    s = tick(infectAt(s, A.codename, 0), DEATH_AFTER_MS);
+    expect(s.phase).toBe("partida");
+    s = infectAt(infectAt(s, B.codename, DEATH_AFTER_MS + 1), C.codename, DEATH_AFTER_MS + 2);
+    expect(checkVictory(s).result).toMatchObject({ winner: "monstro", reason: "infeccao" }); // succeed() chama checkVictory
   });
 });
 

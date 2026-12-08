@@ -5,19 +5,26 @@
   "name": "psicose-server-dev",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
-  "observability": { "enabled": true },
-  "durable_objects": { "bindings": [{ "name": "Room", "class_name": "Room" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Sem log por requisição: ele grava a URL inteira, e o WebSocket leva o JWT em ?token= (navegador não envia cabeçalho no WS).
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  // Limites (D-74): por IP antes da autenticação e por conta depois dela. Bindings não são herdados pelos ambientes.
+  "ratelimits": [{ "name": "LIMITE_IP", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } }, { "name": "LIMITE_USUARIO", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }],
+  "durable_objects": { "bindings": [{ "name": "Room", "class_name": "Room" }, { "name": "Matchmaker", "class_name": "Matchmaker" }, { "name": "Presence", "class_name": "Presence" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Matchmaker"] }, { "tag": "v3", "new_sqlite_classes": ["Presence"] }],
   "vars": { "ENVIRONMENT": "development", "SUPABASE_URL": "" },
   "env": {
     "staging": {
       "name": "psicose-server-staging",
-      "durable_objects": { "bindings": [{ "name": "Room", "class_name": "Room" }] },
-      "vars": { "ENVIRONMENT": "staging", "SUPABASE_URL": "https://ymzdoczfythrqthlzkag.supabase.co" }
+      "durable_objects": { "bindings": [{ "name": "Room", "class_name": "Room" }, { "name": "Matchmaker", "class_name": "Matchmaker" }, { "name": "Presence", "class_name": "Presence" }] },
+      "ratelimits": [{ "name": "LIMITE_IP", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } }, { "name": "LIMITE_USUARIO", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } }],
+      "vars": { "ENVIRONMENT": "staging", "SUPABASE_URL": "https://ymzdoczfythrqthlzkag.supabase.co" },
+      // Gemma 4 (D-63, aprovado em 16/11/2026). Workers Free: acima de 10.000 neurons/dia a IA falha e cai no fallback local.
+      "ai": { "binding": "AI" }
     },
     "production": {
       "name": "psicose-server",
-      "durable_objects": { "bindings": [{ "name": "Room", "class_name": "Room" }] },
+      "durable_objects": { "bindings": [{ "name": "Room", "class_name": "Room" }, { "name": "Matchmaker", "class_name": "Matchmaker" }, { "name": "Presence", "class_name": "Presence" }] },
+      "ratelimits": [{ "name": "LIMITE_IP", "namespace_id": "1005", "simple": { "limit": 120, "period": 60 } }, { "name": "LIMITE_USUARIO", "namespace_id": "1006", "simple": { "limit": 30, "period": 60 } }],
       "vars": { "ENVIRONMENT": "production", "SUPABASE_URL": "" }
     }
   }

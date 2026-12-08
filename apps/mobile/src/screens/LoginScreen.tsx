@@ -1,10 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useState } from "react";
-import { View } from "react-native";
+import { ScrollView } from "react-native";
 import { KEEP_SIGNED_IN, supabase } from "../supabase";
 import { Button, ErrorText, Field, Logo, Muted } from "../ui";
 
-type Mode = "login" | "signup" | "confirm";
+type Mode = "login" | "signup" | "confirm" | "forgot" | "reset";
 
 /** D-47: cadastro com e-mail e senha, código por e-mail só para confirmar o cadastro, login com senha. Na prévia, tudo entra. */
 export function LoginScreen({ onPreviewSignIn }: { onPreviewSignIn?: () => void }) {
@@ -43,15 +43,46 @@ export function LoginScreen({ onPreviewSignIn }: { onPreviewSignIn?: () => void 
     await run(() => supabase.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "signup" }));
   };
 
+  // Recuperação por código (mesmo fluxo do site): o modelo "Reset Password" do Supabase precisa enviar {{ .Token }}.
+  const forgot = async () => {
+    if (onPreviewSignIn) return setMode("reset");
+    if (await run(() => supabase.auth.resetPasswordForEmail(email.trim()))) setMode("reset");
+  };
+  const reset = async () => {
+    if (onPreviewSignIn) return onPreviewSignIn();
+    await remember();
+    if (await run(() => supabase.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "recovery" }))) {
+      await run(() => supabase.auth.updateUser({ password }));
+    }
+  };
+
   const validEmail = email.includes("@");
   const keepToggle = (
     <Button title={`Manter conectado: ${keep ? "sim" : "não"}`} onPress={() => setKeep(!keep)} disabled={busy} />
   );
 
   return (
-    <View>
+    <ScrollView keyboardShouldPersistTaps="handled">
       <Logo />
-      {mode === "confirm" ? (
+      {mode === "forgot" || mode === "reset" ? (
+        <>
+          <Muted>{mode === "forgot" ? "Digite seu e-mail. Enviaremos um código para criar uma senha nova." : `Digite o código enviado para ${email.trim()} e a senha nova.`}</Muted>
+          {mode === "forgot" ? (
+            <Field value={email} onChangeText={setEmail} placeholder="seu@email.com" autoCapitalize="none" keyboardType="email-address" autoComplete="email" accessibilityLabel="E-mail" />
+          ) : (
+            <>
+              <Field value={code} onChangeText={setCode} placeholder="Código" keyboardType="number-pad" autoComplete="one-time-code" accessibilityLabel="Código de recuperação" />
+              <Field value={password} onChangeText={setPassword} placeholder="Senha nova (mínimo 6 caracteres)" secureTextEntry autoCapitalize="none" autoComplete="new-password" accessibilityLabel="Senha nova" />
+            </>
+          )}
+          {mode === "forgot" ? (
+            <Button title="Enviar código" onPress={forgot} disabled={busy || !validEmail} />
+          ) : (
+            <Button title="Salvar senha nova" onPress={reset} disabled={busy || code.trim().length < 6 || password.length < 6} />
+          )}
+          <Button title="Voltar" onPress={() => setMode("login")} disabled={busy} />
+        </>
+      ) : mode === "confirm" ? (
         <>
           <Muted>
             {onPreviewSignIn
@@ -81,6 +112,7 @@ export function LoginScreen({ onPreviewSignIn }: { onPreviewSignIn?: () => void 
               {keepToggle}
               <Button title="Entrar" onPress={signIn} disabled={busy || !validEmail || !password} />
               <Button title="Criar conta" onPress={() => setMode("signup")} disabled={busy} />
+              <Button title="Esqueci a senha" onPress={() => setMode("forgot")} disabled={busy} />
             </>
           ) : (
             <>
@@ -91,6 +123,6 @@ export function LoginScreen({ onPreviewSignIn }: { onPreviewSignIn?: () => void 
         </>
       )}
       <ErrorText>{error}</ErrorText>
-    </View>
+    </ScrollView>
   );
 }

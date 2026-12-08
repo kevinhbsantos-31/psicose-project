@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Image, Platform, Pressable, StyleSheet, Text, TextInput, type TextInputProps } from "react-native";
+import { Image, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, type TextInputProps } from "react-native";
 
 // Identidade derivada do logotipo oficial (docs/design/IDENTIDADE_VISUAL.md): sépia, osso, vermelho-sangue.
 export const color = {
@@ -13,13 +13,15 @@ export const color = {
   ok: "#7a8f5f",
 };
 // shortcut: fontes do sistema (serifa/monoespaçada) em vez de fontes customizadas; trocar quando houver fonte licenciada da marca.
-export const font = { title: Platform.select({ android: "serif", default: "Georgia" }), mono: "monospace" };
+export const font = { title: Platform.select({ android: "serif", default: "Georgia" }), mono: Platform.select({ ios: "Menlo", default: "monospace" }) };
 
 const LOGO = require("../assets/branding/logo-psicose.jpeg"); // cópia exata do logotipo oficial — não editar
 
 /** Logotipo oficial, sem recorte (proporção original 3:2). */
-export function Logo() {
-  return <Image source={LOGO} style={s.logo} resizeMode="contain" accessibilityRole="image" accessibilityLabel="PSICOSE" />;
+export function Logo({ maxWidth = 480 }: { maxWidth?: number }) {
+  // Medidas explícitas: no Android, width "100%" + aspectRatio deixou a imagem no tamanho original (1536 px) e escondeu o login.
+  const width = Math.min(useWindowDimensions().width - 32, maxWidth);
+  return <Image source={LOGO} style={[s.logo, { width, height: (width * 1024) / 1536 }]} resizeMode="contain" accessibilityRole="image" accessibilityLabel="PSICOSE" />;
 }
 
 export function Button({ title, onPress, disabled }: { title: string; onPress: () => void; disabled?: boolean }) {
@@ -70,5 +72,5 @@ const s = StyleSheet.create({
   },
   muted: { color: color.muted, fontSize: 14, marginVertical: 4 },
   error: { color: "#e7a59f", fontSize: 14, marginVertical: 6 },
-  logo: { width: "100%", aspectRatio: 1536 / 1024, borderRadius: 10, marginBottom: 16 },
+  logo: { borderRadius: 10, marginBottom: 16, alignSelf: "center" },
 });

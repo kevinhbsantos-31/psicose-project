@@ -1,0 +1,5 @@
+# PSICOSE — o site usa rotas por hash (#/...): só a página inicial é uma URL indexável.
+# Painel, admin e área do afiliado recebem "noindex" na própria página.
+# Sitemap: incluir aqui (URL absoluta) quando o domínio de produção existir (PT-10).
+User-agent: *
+Allow: /

@@ -1,5 +1,5 @@
 import { CloseCode, type ClientMessage, type ServerMessage, type Snapshot } from "@psicose/rules";
-import { env, evictDurableObject, SELF } from "cloudflare:test";
+import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
 import { generateKeyPair, importJWK, SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
 
@@ -54,8 +54,8 @@ class Client {
   }
 }
 
-async function connect(code: string, sub: string, extraHeaders: Record<string, string> = {}): Promise<Client> {
-  const res = await SELF.fetch(`https://x/parties/room/${code}?token=${await token(sub)}`, {
+async function connect(code: string, sub: string, extraHeaders: Record<string, string> = {}, query = ""): Promise<Client> {
+  const res = await SELF.fetch(`https://x/parties/room/${code}?token=${await token(sub)}${query}`, {
     headers: { upgrade: "websocket", ...extraHeaders },
   });
   if (!res.webSocket) throw new Error(`sem websocket: ${res.status}`);
@@ -220,5 +220,105 @@ describe("persistência e reconexão", () => {
     b.send({ t: "leave" });
     expect((await dono.snapshot()).seats).toHaveLength(1);
     expect(b.closeCode).toBe(CloseCode.saiu);
+  });
+});
+
+describe("arbitragem", () => {
+  it("grava abertura e falha na fila da sala, com número da partida, e aceita um pedido por decisão depois do fim", async () => {
+    const { code, clients, snaps } = await fullMatch();
+    const m = snaps.findIndex((s) => s.me!.role === "monstro");
+    const t = (m + 1) % 4;
+    const monster = clients[m]!, target = clients[t]!;
+    const matchId = snaps[0]!.matchId!;
+    expect(matchId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(new Set(snaps.map((s) => s.matchId)).size).toBe(1);
+
+    monster.send({ t: "monster", id: "silencioso" });
+    monster.send({ t: "chat", text: "isca" });
+    const bait = (await monster.take("msg")).at(-1)!;
+    if (bait.t !== "msg") throw new Error("sem isca");
+    monster.send({ t: "infect", target: snaps[t]!.me!.codename, bait: bait.message.seq });
+    await monster.snapshot();
+    target.send({ t: "chat", text: "quebrei o silêncio" }); // falha
+    await target.snapshot();
+
+    target.send({ t: "contest", attempt: 1, reason: "durante a partida" });
+    expect(await target.take("error")).toEqual([{ t: "error", error: "arbitragem_indisponivel" }]);
+
+    monster.send({ t: "leave" }); // fim: Inocentes vencem
+    const end = await target.snapshot();
+    expect(end.decisions).toEqual([expect.objectContaining({ id: 1, rule: "silencioso", status: "falha" })]);
+    target.send({ t: "contest", attempt: 1, reason: "eu só respondi no PV" });
+    expect(await target.take("contested")).toEqual([{ t: "contested", attempt: 1 }]);
+    target.send({ t: "contest", attempt: 1, reason: "de novo" });
+    expect(await target.take("error")).toEqual([{ t: "error", error: "ja_contestada" }]);
+
+    // Sem SUPABASE_SECRET_KEY nos testes: tudo espera na fila persistente da sala.
+    const queued = await runInDurableObject(env.Room.get(env.Room.idFromName(code)), async (_i, state) =>
+      [...(await state.storage.list<{ table: string; row: Record<string, unknown> }>({ prefix: "out:" })).values()]);
+    const decisions = queued.filter((q) => q.table === "match_decisions").map((q) => q.row);
+    expect(decisions.map((d) => d.event_key)).toEqual(["1:abertura", "1:falha"]);
+    expect(decisions[1]).toMatchObject({ match_id: matchId, decision: "bloquear", layer: "regra", trigger_message: { text: "quebrei o silêncio" } });
+    const req = queued.find((q) => q.table === "arbitration_requests")!.row;
+    expect(req).toMatchObject({ match_id: matchId, attempt_id: 1, reason: "eu só respondi no PV" });
+  });
+
+  it("Concordante: veto local bloqueia, confirmação infecta; cada mensagem analisada vira registro", async () => {
+    const { code, clients, snaps } = await fullMatch();
+    const m = snaps.findIndex((s) => s.me!.role === "monstro");
+    const t = (m + 1) % 4;
+    const monster = clients[m]!, target = clients[t]!;
+    monster.send({ t: "monster", id: "concordante" });
+    monster.send({ t: "chat", text: "Precisamos nos acalmar" });
+    const bait = (await monster.take("msg")).at(-1)!;
+    if (bait.t !== "msg") throw new Error("sem isca");
+    monster.send({ t: "infect", target: snaps[t]!.me!.codename, bait: bait.message.seq });
+    await monster.snapshot();
+
+    target.send({ t: "chat", text: "Não, nada disso" }); // veto local (negação)
+    await target.snapshot().catch(() => null);
+    expect((await monster.snapshot().catch(() => null))?.me?.monster?.infected ?? []).toEqual([]);
+    target.send({ t: "chat", text: "concordo, vamos parar de briga" }); // sem IA nos testes → fallback local confirma
+    const after = await monster.snapshot();
+    expect(after.me!.monster!.infected).toEqual([snaps[t]!.me!.codename]);
+
+    const queued = await runInDurableObject(env.Room.get(env.Room.idFromName(code)), async (_i, state) =>
+      [...(await state.storage.list<{ table: string; row: Record<string, unknown> }>({ prefix: "out:d:" })).values()].map((q) => q.row));
+    const byKey = Object.fromEntries(queued.map((r) => [r.event_key as string, r]));
+    expect(Object.keys(byKey).sort()).toEqual(["1:abertura", "1:msg:2", "1:msg:3", "1:sucesso"]);
+    expect(byKey["1:msg:2"]).toMatchObject({ layer: "veto_local", decision: "bloquear", classification: "negacao" });
+    expect(byKey["1:msg:3"]).toMatchObject({ layer: "fallback", decision: "permitir", confidence: 0.8 });
+    expect(byKey["1:sucesso"]).toMatchObject({ layer: "fallback", decision: "permitir", trigger_message: { text: "concordo, vamos parar de briga" } });
+  });
+
+  it("preferência de Monstro enviada na conexão vale para o sorteado (inclusive o 4º)", async () => {
+    const ids = ["u-criador", "u-b", "u-c", "u-d"];
+    const code = await createRoom(ids[0]!);
+    const clients = [];
+    for (const id of ids) clients.push(await connect(code, id, {}, "&pref=socorro"));
+    const snaps = await Promise.all(clients.map((c) => c.snapshot()));
+    const m = snaps.find((x) => x.me!.role === "monstro")!;
+    expect(m.me!.monster!.type).toBe("socorro");
+    expect(JSON.stringify(snaps.find((x) => x.me!.role !== "monstro"))).not.toContain("socorro"); // segredo
+  });
+});
+
+describe("eventos ilustrados (D-75)", () => {
+  it("tiro em inocente: todos recebem o aviso e a foto com atirador e vítima, por codinome", async () => {
+    const { clients, snaps } = await fullMatch();
+    const inn = snaps.map((s, i) => ({ s, c: clients[i]! })).filter((x) => x.s.me!.role === "inocente");
+    const [a, b, v] = inn as [typeof inn[0], typeof inn[0], typeof inn[0]];
+    a.c.send({ t: "gun", action: "pegar" });
+    await a.c.snapshot();
+    b.c.send({ t: "gun", action: "permitir" });
+    await b.c.snapshot();
+    a.c.send({ t: "gun", action: "disparar", target: v.s.me!.codename });
+    const seen = await clients[0]!.snapshot();
+    const foto = seen.messages.find((m) => m.event);
+    expect(foto).toMatchObject({ system: true, text: "O monstro convenceu vocês a matarem um pobre inocente.", event: { kind: "baleado", alvo: v.s.me!.codename, atirador: a.s.me!.codename } });
+    expect(seen.messages.at(-2)?.text).toBe(`${a.s.me!.codename} atirou em ${v.s.me!.codename}`); // aviso de tiro antes da foto
+    // Sem banco no teste: aparência fica vazia (silhueta), nunca inventada.
+    expect(seen.players.every((p) => p.look === null && p.skin === null)).toBe(true);
+    for (const c of clients) c.ws.close();
   });
 });

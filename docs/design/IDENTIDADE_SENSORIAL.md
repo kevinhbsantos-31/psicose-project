@@ -67,7 +67,7 @@ Regras:
 - **Servidor:** não muda para o áudio.
   - Os sons dos eventos que já existem saem do snapshot que o app já recebe.
   - Os eventos novos (alerta, VHS, infecção) virão com as mecânicas do GDD.
-- **Android:** respeitar o modo silencioso e pausar o som quando o app vai para segundo plano.
+- **Android:** tocar mesmo no modo vibrar/silencioso (D-67; o volume e o "Silenciar" do app controlam o som) e pausar o som quando o app vai para segundo plano.
 
 ## 5. Formatos e mixagem
 
@@ -121,8 +121,8 @@ O custo de produção dos sons depende da origem escolhida, que é decisão do p
 
 | Arquivo | Origem | Autor/fonte | Licença | Condições (atribuição etc.) | Data | Responsável |
 |---|---|---|---|---|---|---|
-| `amb_lobby.m4a`, `amb_partida.m4a`, `amb_fim.m4a` | Sintetizado com `ffmpeg` (osciladores + ruído), sem amostras de terceiros | Projeto PSICOSE | CC0 (provisório) | Nenhuma | 12/11/2026 | Agente 4 |
-| `apps/web/public/audio/ambiente.m4a` (site) | Cópia exata de `amb_lobby.m4a` | Projeto PSICOSE | CC0 (provisório) | Nenhuma | 12/11/2026 | Agente 4 |
+| `amb_partida.m4a`, `amb_fim.m4a` (`amb_lobby.m4a` removido em 16/11/2026) | Sintetizado com `ffmpeg` (osciladores + ruído), sem amostras de terceiros | Projeto PSICOSE | CC0 (provisório) | Nenhuma | 12/11/2026 | Agente 4 |
+| `menu_1…6.m4a` (app, D-67/D-68) e `apps/web/public/audio/trilha_1…6.m4a` (site, D-62) — mesmas 6 faixas | Enviadas pelo proprietário (pasta "audios para background"); nomes no padrão do Pixabay: arpmedia 561558, atlasaudio 511877, leberch 520373, leberch 586318, sub_clair 628719, sub_clair 622546. Convertidas para AAC 128 kbps e niveladas (≈ −11 LUFS) | Autores citados, via proprietário | **A confirmar pelo proprietário** (provável Pixabay Content License: uso comercial em jogos permitido, sem atribuição) | Confirmar a licença de cada faixa antes do lançamento público | 16/11/2026 | Proprietário |
 | `sfx_inicio.m4a`, `sfx_pv.m4a`, `sfx_abandono.m4a`, `sfx_fim.m4a` | Sintetizado com `ffmpeg`, sem amostras de terceiros | Projeto PSICOSE | CC0 (provisório) | Nenhuma | 12/11/2026 | Agente 4 |
 
 Os arquivos ficam em `apps/mobile/assets/audio/`. Os definitivos serão **originais gerados por IA** com termos que permitam uso comercial (decisão do proprietário). Registrar aqui a ferramenta, o plano/termos vigentes e a data de geração de cada um.

@@ -36,6 +36,10 @@
 
 Ainda sem teste automatizado: o app no aparelho (precisa do Supabase do PSICOSE) e fluxos de ponta a ponta com Maestro.
 
+## Modo Treinamentos (25/11/2026)
+
+`packages/rules/test/training.test.ts` (8 testes): começa como Monstro, sem número de partida; contestação indisponível; bots variam as falas; com Monstro roteirizado em 12 partidas por nível, a taxa de infecção cai com a dificuldade (Concordante 34/86 → 3/77; Anfitrião 36/53 → 0/108; Contestador → 2/93 no Extremo); no Extremo os bots recusam o privado e passam a suspeitar do Monstro; no Fácil o Monstro consegue manipular os bots a atirar num inocente. Bundle Android do Expo exportado com sucesso. Falta: teste manual no Expo Go.
+
 ## Registro de falhas
 
 | ID | Data | Área / agente | Descrição | Severidade | Status |

@@ -12,12 +12,14 @@ demonstrativo até a PT-09); anonimato durante a partida (GDD §8).
 
 ## 1. Skins e inventário visual
 
-- **[A]** Ao criar a conta, o jogador escolhe uma de duas **skins básicas gratuitas**: masculina ou feminina. **[P]** Pode
-  trocar depois, sem custo.
+- **[A]** Ao criar a conta, o jogador escolhe o personagem **masculino ou feminino** e uma das **4 aparências-base gratuitas**
+  daquele tipo (proprietário, 18/11/2026; antes eram 2 skins básicas). A escolha é só visual e não registra dado pessoal.
+  **[P]** Pode trocar depois, sem custo, entre as 4 do mesmo tipo (trocar de tipo: pendente de decisão).
 - **[A]** Skins adicionais são vendidas **na loja do site**, todas dentro da temática (terror psicológico, VHS, investigação,
   sobrenatural, universo de Itaverá). Novas skins podem chegar em eventos e campanhas. Sem preços nem tabela fixa aqui.
 - **[A]** As skins também podem ser liberadas por **nível** (§5).
 - Skin é **cosmética**: não muda nada na partida (D-13).
+- **Roupas (D-73):** peças avulsas combináveis (camisa + jaqueta **ou** sobretudo + calça), também cosméticas. A coleção básica (8 peças) é grátis para todos e não ocupa linha no inventário. Peças pagas futuras entram no inventário com `tipo='roupa'`.
 - **Equipar:** `perfil.skinEquipada` é validada no servidor contra o inventário. Uma skin que o jogador não possui é rejeitada.
 - **[Q-P1] Onde a skin aparece:** o GDD §8 manda usar **avatares temporários** durante a partida e proíbe ver perfis e
   insígnias. Uma skin rara identificaria o jogador. **[P]** A skin aparece no perfil, no site, na tela de resultado e na
@@ -125,7 +127,7 @@ mantém a coleção como objetivo. **[Q-P7]** Aprovar a tabela.
   já existe; **[P]** acrescentar nível 5 ou mais para aparecer no ranking geral. Não existe "divisão por nível", porque
   nível mede tempo de jogo e não habilidade (§6).
 
-## 6. Matchmaking [P] (pós-beta; o beta usa sala privada por código)
+## 6. Matchmaking [P] (a fila simples já existe no beta, D-66; rating e faixas abaixo continuam proposta)
 
 - **Nível não basta:** ele mede quanto o jogador já jogou. Proposta: um **rating oculto** (Elo simples por papel: Monstro
   e Inocente) para equilibrar, com o nível usado só para proteger **iniciantes**.

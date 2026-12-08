@@ -1,7 +1,7 @@
 // Área do afiliado e Pagamentos de Afiliados — PRÉVIA (F0). Regras reais em packages/finance (cópia gerada em js/lib/finance.js).
 // shortcut: vendas fictícias geradas no navegador e pagamentos guardados no localStorage; na F4/F5 os dados vêm do Supabase
 // e todo cálculo roda no servidor (o navegador nunca é fonte de valores financeiros).
-import { db, esc, money, navigate, rerender, toast } from "./app.js";
+import { db, esc, money, navigate, rerender, slugify, toast } from "./app.js";
 import { closeDialog, openDialog, refresh } from "./admin.js";
 import * as F from "./lib/finance.js";
 
@@ -38,14 +38,21 @@ const referrals = (affId) => {
   const buyers = [...new Set(demoSales().filter((s) => s.affiliateId === affId).map((s) => s.buyer))];
   return [...buyers, ...["n1", "n2", "n3"].map((x) => `${affId}-${x}`)].map((b, i) => ({ id: b, label: `Cliente ***${String(i + 1).padStart(2, "0")}`, joined: new Date(Date.now() - (45 - i * 3) * DAY).toISOString() }));
 };
-export const referralLink = (code) => `${location.origin}${location.pathname}#/r/${code}`;
+export const referralLink = (code, campaign) => `${location.origin}${location.pathname}#/r/${code}${campaign ? `/${campaign}` : ""}`;
+// D-60: campanhas (links com nome) e cupons (o afiliado pede; só o administrador cria ou aprova). Prévia no localStorage.
+const campaigns = () => (S().affCampaigns ??= []);
+const couponRequests = () => (S().couponRequests ??= []);
+const coupons = () => (S().coupons ??= []);
+const newCouponCode = () => { let c; do c = F.referralCode(Math.random); while (coupons().some((x) => x.code === c)); return c; };
+const pct = (n) => `${n}%`;
+const intIn = (el, min, max) => { const n = Number(el.value); return Number.isInteger(n) && n >= min && n <= max ? n : null; };
 export function onAffiliateApproved(a) {
   if (!a.code) a.code = F.referralCode(Math.random); // código gerado uma vez, na aprovação
 }
 
 /* ---------- Área do afiliado (#/afiliado) ---------- */
 let tab = "painel";
-const TABS = [["painel", "Painel"], ["link", "Meu link"], ["indicacoes", "Minhas indicações"], ["vendas", "Minhas vendas"], ["comissoes", "Minhas comissões"], ["pagamentos", "Meus pagamentos"]];
+const TABS = [["painel", "Painel"], ["link", "Meu link"], ["campanhas", "Campanhas"], ["cupons", "Cupons"], ["indicacoes", "Minhas indicações"], ["vendas", "Minhas vendas"], ["comissoes", "Minhas comissões"], ["pagamentos", "Meus pagamentos"]];
 const kpi = (l, v) => `<div class="card kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`;
 export function affiliatePage() {
   if (!S().profile) return `<section class="section"><div class="wrap"><h1>Área do afiliado</h1><p>Entre na sua conta para acessar.</p><a class="btn" href="/conta" data-link>Entrar</a></div></section>`;
@@ -59,6 +66,26 @@ export function affiliatePage() {
     link: `<div class="card"><label for="ref-link">Seu link exclusivo</label><div class="row" style="flex-wrap:nowrap"><input id="ref-link" readonly value="${esc(referralLink(aff.code))}"><button class="btn small" data-action="copy-ref">Copiar</button></div>
       <p class="small">Código de indicação: <b class="mono">${aff.code}</b></p></div>
       <div class="kpis" style="margin-top:14px">${kpi("Cadastros", refs.length)}${kpi("Vendas geradas", sum.salesCount)}${kpi("Conversão em compradores", `${Math.round((buyers.size / refs.length) * 100)}%`)}</div>`,
+    campanhas: `<form data-form="campaign" class="card form-grid"><div style="grid-column:1/-1"><label for="cp-n">Nome da campanha</label>
+        <input id="cp-n" name="name" required maxlength="40" placeholder="Ex.: vídeo do YouTube de novembro"></div>
+        <p class="small muted" style="grid-column:1/-1">Cada campanha ganha um link próprio. Quem se cadastra por ele continua sendo seu indicado, com a mesma comissão; a campanha só mostra de onde a pessoa veio.</p>
+        <div><button class="btn">Criar campanha</button></div></form>
+      ${table(["Campanha", "Link", "Criada em", "Cadastros", "Vendas"], campaigns().filter((c) => c.affId === aff.id).map((c) => [esc(c.name),
+        `<span class="mono small" style="word-break:break-all">${esc(referralLink(aff.code, c.slug))}</span> <button class="btn small" data-action="copy-camp" data-url="${esc(referralLink(aff.code, c.slug))}" aria-label="Copiar o link da campanha ${esc(c.name)}">Copiar</button>`,
+        dt(c.at), 0, 0]), true)}
+      <p class="small muted">Prévia: a contagem de cadastros e vendas por campanha começa na versão com servidor.</p>`,
+    cupons: `<form data-form="coupon-request" class="card form-grid">
+        <div><label for="cr-d">Desconto (%)</label><input id="cr-d" name="discount" type="number" min="1" max="100" step="1" required></div>
+        <div><label for="cr-q">Quantidade de usos</label><input id="cr-q" name="qty" type="number" min="1" max="100000" step="1" required></div>
+        <div style="grid-column:1/-1"><label for="cr-m">Para que é o cupom (opcional)</label><input id="cr-m" name="note" maxlength="120" placeholder="Ex.: sorteio na live de sexta"></div>
+        <p class="small muted" style="grid-column:1/-1">Você faz o pedido; o administrador aprova (pode ajustar o desconto e a quantidade) ou recusa. Só o administrador cria cupons (D-60).</p>
+        <div><button class="btn">Pedir cupom</button></div></form>
+      <h3 style="margin-top:18px">Meus pedidos</h3>
+      ${table(["Pedido em", "Desconto", "Usos", "Motivo", "Situação", "Cupom"], couponRequests().filter((r) => r.affId === aff.id).map((r) => {
+        const c = coupons().find((x) => x.id === r.couponId);
+        return [dt(r.at), pct(r.discount), r.qty, r.note ? esc(r.note) : "—", `<span class="tag ${r.status === "aprovado" ? "ok" : r.status === "recusado" ? "red" : ""}">${r.status}</span>`,
+          c ? `<b class="mono">${esc(c.code)}</b> · ${pct(c.discount)} · ${c.used}/${c.qty} usos${c.active ? "" : " · inativo"}` : "—"];
+      }), true)}`,
     indicacoes: table(["Cliente", "Cadastro", "Situação", "Compras", "Vendas elegíveis", "Comissão gerada"], refs.map((r) => {
       const mine = sales.filter((s) => s.buyer === r.id && s.status !== "reembolsada"), c = mine.reduce((t, s) => t + F.statement(s).commissionCents, 0);
       return [r.label, dt(r.joined), "Ativa", mine.length, brl(mine.reduce((t, s) => t + F.statement(s).paidCents, 0)), brl(c)];
@@ -75,7 +102,7 @@ export function affiliatePage() {
   }[tab];
   return `<section class="section"><div class="wrap">
     <p class="kicker">Programa de afiliados ${DEMO}</p><h1>Área do afiliado</h1>
-    <p class="notice small">Prévia com dados <b>fictícios</b> do "${aff.name}". Com o Supabase do PSICOSE, cada afiliado verá somente os próprios dados, calculados no servidor. Comissão: 50% do valor líquido recebido em cada compra dos seus indicados, para sempre (D-41). Pagamentos aos sábados (D-42).</p>
+    <p class="notice small">Prévia com dados <b>fictícios</b> do "${esc(aff.name)}". Com o Supabase do PSICOSE, cada afiliado verá somente os próprios dados, calculados no servidor. Comissão: 50% do valor líquido recebido em cada compra dos seus indicados, para sempre (D-41). Pagamentos aos sábados (D-42).</p>
     <div class="tabs" role="tablist">${TABS.map(([id, l]) => `<button role="tab" aria-selected="${id === tab}" data-action="afftab" data-id="${id}">${l}</button>`).join("")}</div>
     ${body}</div></section>`;
 }
@@ -87,9 +114,13 @@ function table(cols, rows, newestFirst = false) {
 }
 
 /* ---------- Convite (#/r/CODIGO): guarda o código até o cadastro ---------- */
-export function referralPage(code) {
+export function referralPage(code, campaign) {
   const a = affiliates().find((x) => x.code === code.toUpperCase() && x.status === "ativo");
-  try { if (a) sessionStorage.setItem("psicose.ref", a.code); } catch {}
+  try {
+    if (a) sessionStorage.setItem("psicose.ref", a.code);
+    if (a && campaign) sessionStorage.setItem("psicose.ref_campanha", campaign);
+    else sessionStorage.removeItem("psicose.ref_campanha");
+  } catch {}
   return `<section class="section"><div class="wrap auth"><div class="card auth-card">
     <h1 class="auth-title">${a ? "Você foi convidado." : "Convite inválido."}</h1>
     <p>${a ? "Se tem coragem, atravesse a porta. Seu lugar neste mundo está esperando." : "Este link não existe ou foi desativado."}</p>
@@ -98,11 +129,19 @@ export function referralPage(code) {
 }
 /** Chamado ao criar a conta de demonstração: aplica a regra de atribuição vitalícia. */
 export function attachReferral(profile) {
-  let code = null;
-  try { code = sessionStorage.getItem("psicose.ref"); sessionStorage.removeItem("psicose.ref"); } catch {}
+  let code = null, campaign = null;
+  try {
+    code = sessionStorage.getItem("psicose.ref");
+    campaign = sessionStorage.getItem("psicose.ref_campanha");
+    sessionStorage.removeItem("psicose.ref");
+    sessionStorage.removeItem("psicose.ref_campanha");
+  } catch {}
   if (!code) return;
   const r = F.attribute({ id: "visitante", createdAt: new Date().toISOString(), referredBy: profile.referredBy ?? null }, code, affiliates());
-  if (r.ok) profile.referredBy = r.affiliateId;
+  if (r.ok) {
+    profile.referredBy = r.affiliateId;
+    if (campaign) profile.referredCampaign = campaign; // só registra a origem; não muda o vínculo nem a comissão
+  }
 }
 
 /* ---------- Painel: Pagamentos de Afiliados ---------- */
@@ -130,10 +169,53 @@ export function payoutsAdmin() {
   <h3 style="margin-top:22px">Pagamentos registrados</h3>
   ${table(["Pago em", "Afiliado", "Sábado", "Valor", "Referência", "Comprovante"], payouts().map((p) => [dt(p.paidAt), esc(affName(p.affiliateId)), sat(p.cycle), brl(p.cents), esc(p.reference), p.receipt ? esc(p.receipt) : "—"]), true)}`;
 }
+/* ---------- Painel: Cupons (D-60) ---------- */
+export function couponsAdmin() {
+  const pend = couponRequests().filter((r) => r.status === "pendente");
+  return `<div class="admin-top"><h1 style="margin:0">Cupons</h1>${DEMO}<button class="btn small" data-action="cp-new">Novo cupom</button></div>
+  <p class="muted small">Afiliados pedem cupons; só o administrador cria ou aprova. O desconto passa a valer nas compras quando a loja real (pagamentos) existir.</p>
+  <h3>Pedidos pendentes</h3>
+  ${table(["Afiliado", "Pedido em", "Desconto", "Usos", "Motivo", ""], pend.map((r) => [esc(affName(r.affId)), dt(r.at), pct(r.discount), r.qty, r.note ? esc(r.note) : "—",
+    `<button class="btn small" data-action="cr-approve" data-id="${r.id}">Aprovar</button> <button class="btn ghost small" data-action="cr-reject" data-id="${r.id}">Recusar</button>`]))}
+  <h3 style="margin-top:22px">Cupons</h3>
+  ${table(["Código", "Desconto", "Usos", "Afiliado", "Criado em", "Situação", ""], coupons().map((c) => [`<b class="mono">${esc(c.code)}</b>`, pct(c.discount), `${c.used}/${c.qty}`,
+    c.affId ? esc(affName(c.affId)) : "—", dt(c.at), `<span class="tag ${c.active ? "ok" : "red"}">${c.active ? "ativo" : "inativo"}</span>`,
+    `<button class="btn ghost small" data-action="cp-toggle" data-id="${c.id}">${c.active ? "Desativar" : "Ativar"}</button>`]), true)}
+  <h3 style="margin-top:22px">Pedidos respondidos</h3>
+  ${table(["Afiliado", "Pedido em", "Desconto", "Usos", "Situação"], couponRequests().filter((r) => r.status !== "pendente").map((r) => [esc(affName(r.affId)), dt(r.at), pct(r.discount), r.qty, r.status]), true)}`;
+}
+const couponForm = ({ requestId = "", affId = "", discount = "", qty = "" } = {}) => `<form data-form="coupon" class="form-grid">
+  <input type="hidden" name="req" value="${esc(requestId)}">
+  <div><label for="cp-c">Código</label><input id="cp-c" name="code" required maxlength="20" pattern="[A-Za-z0-9]{4,20}" value="${newCouponCode()}" style="text-transform:uppercase"></div>
+  <div><label for="cp-a">Afiliado (opcional)</label><select id="cp-a" name="aff"><option value="">Nenhum</option>${affiliates().map((a) => `<option value="${esc(a.id)}"${a.id === affId ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+  <div><label for="cp-d">Desconto (%)</label><input id="cp-d" name="discount" type="number" min="1" max="100" step="1" required value="${discount}"></div>
+  <div><label for="cp-q">Quantidade de usos</label><input id="cp-q" name="qty" type="number" min="1" max="100000" step="1" required value="${qty}"></div>
+  <div class="row" style="grid-column:1/-1"><button class="btn">${requestId ? "Aprovar e criar cupom" : "Criar cupom"}</button><button type="button" class="btn ghost" data-action="close">Cancelar</button></div></form>`;
+const findReq = (el) => couponRequests().find((r) => r.id === el.dataset.id);
+
 const lineOf = (affId) => F.buildCycle(demoSales(), cycleDate, hold(), payouts()).lines.find((l) => l.affiliateId === affId);
 
 export const affiliateActions = {
   afftab(el) { tab = el.dataset.id; rerender(); },
+  "copy-camp"(el) {
+    navigator.clipboard?.writeText(el.dataset.url).then(() => toast("Link da campanha copiado."), () => toast("Copie o link manualmente."));
+  },
+  "cp-new"() { openDialog("Novo cupom", couponForm()); },
+  "cr-approve"(el) {
+    const r = findReq(el);
+    openDialog(`Aprovar cupom: ${esc(affName(r.affId))}`, couponForm({ requestId: r.id, affId: r.affId, discount: r.discount, qty: r.qty }));
+  },
+  "cr-reject"(el) {
+    const r = findReq(el);
+    if (!confirm("Recusar este pedido de cupom?")) return;
+    Object.assign(r, { status: "recusado", answeredAt: new Date().toISOString() });
+    if (db.save()) { refresh(); toast("Pedido recusado."); }
+  },
+  "cp-toggle"(el) {
+    const c = coupons().find((x) => x.id === el.dataset.id);
+    c.active = !c.active;
+    if (db.save()) { refresh(); toast(c.active ? "Cupom ativado." : "Cupom desativado."); }
+  },
   "copy-ref"() {
     const v = document.getElementById("ref-link").value;
     navigator.clipboard?.writeText(v).then(() => toast("Link copiado."), () => toast("Copie o link manualmente."));
@@ -157,6 +239,30 @@ export const affiliateActions = {
   },
 };
 export const affiliateForms = {
+  campaign(f) {
+    const aff = DEMO_AFFS[0], name = f.elements.name.value.trim(), slug = slugify(name).slice(0, 40);
+    if (!slug) return toast("Use letras ou números no nome da campanha.");
+    if (campaigns().some((c) => c.affId === aff.id && c.slug === slug)) return toast("Você já tem uma campanha com esse nome.");
+    campaigns().push({ id: `cp-${Date.now()}`, affId: aff.id, name, slug, at: new Date().toISOString() });
+    if (db.save()) { rerender(); toast("Campanha criada. Copie o link e divulgue."); }
+  },
+  "coupon-request"(f) {
+    const discount = intIn(f.elements.discount, 1, 100), qty = intIn(f.elements.qty, 1, 100000);
+    if (discount === null || qty === null) return toast("Confira o desconto (1 a 100%) e a quantidade.");
+    couponRequests().push({ id: `cr-${Date.now()}`, affId: DEMO_AFFS[0].id, discount, qty, note: f.elements.note.value.trim(), status: "pendente", at: new Date().toISOString() });
+    if (db.save()) { rerender(); toast("Pedido enviado ao administrador."); }
+  },
+  coupon(f) {
+    const code = f.elements.code.value.trim().toUpperCase(), discount = intIn(f.elements.discount, 1, 100), qty = intIn(f.elements.qty, 1, 100000);
+    if (!/^[A-Z0-9]{4,20}$/.test(code)) return toast("Código: de 4 a 20 letras ou números.");
+    if (coupons().some((c) => c.code === code)) return toast("Já existe um cupom com esse código.");
+    if (discount === null || qty === null) return toast("Confira o desconto (1 a 100%) e a quantidade.");
+    const c = { id: `cu-${Date.now()}`, code, discount, qty, used: 0, affId: f.elements.aff.value || null, active: true, at: new Date().toISOString() };
+    coupons().push(c);
+    const r = couponRequests().find((x) => x.id === f.elements.req.value);
+    if (r) Object.assign(r, { status: "aprovado", couponId: c.id, answeredAt: c.at });
+    if (db.save()) { closeDialog(); refresh(); toast(`Cupom ${code} criado.`); }
+  },
   payout(f) {
     const l = lineOf(f.elements.aff.value);
     if (!l) return toast("Nada liberado para este afiliado neste sábado.");

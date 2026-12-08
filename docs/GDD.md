@@ -54,7 +54,8 @@ Uma infecção isolada não impede a vitória dos Inocentes.
 - Só contam mensagens do alvo no **chat público** ou no **PV com o Monstro**.
   Mensagens privadas com terceiros **não** contam. Voz **não** conta.
 - O Monstro recebe a confirmação **imediatamente**.
-- A vítima recebe a notificação **2 minutos depois** da confirmação.
+- A vítima recebe a notificação **2 minutos depois** da confirmação. Nesse momento o status **"Infectado 💀"** fica público para todos (D-71).
+- **Todo infectado é devorado 5 min** após a confirmação (D-78, substitui o prazo da D-71). Infectado morto continua contando para a vitória do Monstro.
 - Cada jogador só pode ser infectado **uma vez** por partida.
 - Uma tentativa fracassada gera uma **recarga de 60 segundos**.
 - O Monstro pode **simular a própria infecção** para manipular os demais. Isso **não** conta como infecção real.
@@ -94,6 +95,10 @@ Dez Monstros iniciais, com personalidades, habilidades, mitologia e expressões 
 As habilidades propostas passam pela avaliação de equilíbrio do Agente 1 antes de entrarem neste documento.
 **Cards oficiais recebidos (D-37):** nome, especialidade, condição de infecção e frase principal de cada um, em `docs/MONSTROS.md`.
 Ficha narrativa, variações das frases e avaliação de equilíbrio ainda pendentes.
+
+## 9.1 Modo Treinamentos (D-77)
+
+Treino local contra bots: você joga como Monstro contra 3 Inocentes simulados, em 4 dificuldades. Regras de infecção, revólver e vitória são as oficiais. Não conta para ranking, estatísticas ou recompensas e não interfere no multiplayer. Código: `packages/rules/src/bots.ts` e `training.ts`.
 
 ## 10. Pendências de game design (definidas pelo proprietário; não inventar)
 
